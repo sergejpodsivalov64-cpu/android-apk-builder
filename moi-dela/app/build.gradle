@@ -1,2 +1,2 @@
 plugins { id 'com.android.application' }
-android { namespace 'ru.moidela'; compileSdk 35; defaultConfig { applicationId 'ru.moidela'; minSdk 26; targetSdk 28; versionCode 3; versionName '2.1' } }
+android { namespace 'ru.moidela'; compileSdk 35; defaultConfig { applicationId 'ru.moidela'; minSdk 26; targetSdk 28; versionCode 4; versionName '2.2' } }

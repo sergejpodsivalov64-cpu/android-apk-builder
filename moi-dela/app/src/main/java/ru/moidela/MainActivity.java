@@ -9,7 +9,16 @@ public class MainActivity extends Activity {
  void add(String s){if(s==null||s.trim().isEmpty())return;try{JSONArray a=tasks();a.put(new JSONObject().put("text",s.trim()).put("done",false));save(a);refresh();}catch(Exception ignored){}}
  TextView text(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setPadding(10,14,10,14);return t;}
  Button button(String s){Button b=new Button(this);b.setText(s);b.setAllCaps(false);return b;}
- public void onCreate(Bundle b){super.onCreate(b);showMain();if(getIntent().getBooleanExtra("voice",false))showVoice();}
+ protected boolean quickMode(){return false;}
+ public void onCreate(Bundle b){
+  super.onCreate(b);
+  if(quickMode()){showVoice();return;}
+  if(getIntent().getBooleanExtra("voice",false)){
+   startActivity(new Intent(this,QuickVoiceActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));finish();return;
+  }
+  showMain();
+ }
+ @Override protected void onResume(){super.onResume();if(!quickMode()&&list!=null)refresh();}
  void showMain(){boolean dark=prefs().getBoolean("dark",false);int fg=dark?Color.WHITE:Color.rgb(27,40,63);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,28,24,16);root.setBackgroundColor(dark?Color.rgb(22,33,53):Color.rgb(245,247,252));setContentView(root);
  TextView heading=text("Мои дела",27);heading.setTextColor(fg);heading.setTypeface(null,1);root.addView(heading);
  count=text("",15);count.setTextColor(fg);root.addView(count);
@@ -31,6 +40,7 @@ public class MainActivity extends Activity {
  private boolean holding=false, released=false;
  private String pendingResult=null;
  private AlertDialog voiceDialog;
+ private boolean systemVoiceActive=false;
  private Runnable speechTimeout;
 
  void showVoice(){
@@ -44,10 +54,12 @@ public class MainActivity extends Activity {
   super.onRequestPermissionsResult(code,permissions,results);
   if(code!=MIC_PERMISSION)return;
   if(results.length>0&&results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)openVoiceDialog();
-  else new AlertDialog.Builder(this).setTitle("Нужен доступ к микрофону")
+  else {AlertDialog denied=new AlertDialog.Builder(this).setTitle("Нужен доступ к микрофону")
    .setMessage("Разреши микрофон в настройках приложения или попробуй системную диктовку.")
    .setPositiveButton("Настройки",(d,w)->startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName()))))
-   .setNeutralButton("Системная диктовка",(d,w)->systemVoice()).setNegativeButton("Отмена",null).show();
+   .setNeutralButton("Системная диктовка",(d,w)->systemVoice()).setNegativeButton("Отмена",null).create();
+   denied.setOnDismissListener(d->{if(quickMode()&&!systemVoiceActive)finish();});denied.show();}
+
  }
  void openVoiceDialog(){
   LinearLayout box=new LinearLayout(this);box.setPadding(30,20,30,20);box.setOrientation(1);
@@ -78,8 +90,22 @@ public class MainActivity extends Activity {
     default:return true;
    }
   });
-  fallback.setOnClickListener(v->{dialog.dismiss();systemVoice();});
-  dialog.setOnDismissListener(d->{stopSpeech();if(voiceDialog==dialog)voiceDialog=null;});
+  fallback.setOnClickListener(v->{if(systemVoice())dialog.dismiss();});
+  if(quickMode()){
+   EditText manual=new EditText(this);manual.setHint("Или введи задачу");manual.setSingleLine(false);
+   manual.setVisibility(View.GONE);box.addView(manual);
+   Button type=button("Ввести вручную");box.addView(type);
+   type.setOnClickListener(v->{
+    if(manual.getVisibility()!=View.VISIBLE){
+     stopSpeech();press.setVisibility(View.GONE);fallback.setVisibility(View.GONE);
+     hint.setText("Новая задача");manual.setVisibility(View.VISIBLE);type.setText("Сохранить");
+     manual.requestFocus();manual.post(()->((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(manual,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT));
+    }else if(!manual.getText().toString().trim().isEmpty()){
+     saveVoice(manual.getText().toString(),dialog);
+    }else manual.setError("Введи задачу");
+   });
+  }
+  dialog.setOnDismissListener(d->{stopSpeech();if(voiceDialog==dialog)voiceDialog=null;if(quickMode()&&!systemVoiceActive&&!isFinishing())finish();});
   dialog.show();
  }
  private Intent voiceIntent(){
@@ -144,16 +170,22 @@ public class MainActivity extends Activity {
  private void saveVoice(String s,AlertDialog dialog){
   stopSpeech();add(s);dialog.dismiss();Toast.makeText(this,"Задача добавлена",Toast.LENGTH_SHORT).show();
  }
- private void systemVoice(){
-  try{Intent i=voiceIntent();i.putExtra(RecognizerIntent.EXTRA_PROMPT,"Скажи, что нужно сделать");startActivityForResult(i,SYSTEM_VOICE);}
+ private boolean systemVoice(){
+  systemVoiceActive=true;
+  try{Intent i=voiceIntent();i.putExtra(RecognizerIntent.EXTRA_PROMPT,"Скажи, что нужно сделать");startActivityForResult(i,SYSTEM_VOICE);return true;}
   catch(ActivityNotFoundException e){Toast.makeText(this,"Нет системной службы диктовки. Можно использовать микрофон клавиатуры.",Toast.LENGTH_LONG).show();}
   catch(Exception e){Toast.makeText(this,"Не удалось запустить диктовку.",Toast.LENGTH_LONG).show();}
+  systemVoiceActive=false;return false;
  }
  @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
   super.onActivityResult(requestCode,resultCode,data);
-  if(requestCode==SYSTEM_VOICE&&resultCode==RESULT_OK&&data!=null){
+  if(requestCode==SYSTEM_VOICE){
+   systemVoiceActive=false;
+   if(resultCode==RESULT_OK&&data!=null){
    ArrayList<String> a=data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
    if(a!=null&&!a.isEmpty()&&a.get(0)!=null&&!a.get(0).trim().isEmpty()){add(a.get(0));Toast.makeText(this,"Задача добавлена",Toast.LENGTH_SHORT).show();}
+   }
+   if(quickMode())finish();
   }
  }
  private void clearRecognizer(){
