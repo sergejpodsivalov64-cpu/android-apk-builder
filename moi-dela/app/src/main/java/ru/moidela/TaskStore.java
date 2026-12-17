@@ -40,7 +40,7 @@ final class TaskStore {
   if(migrate)write(c,out);return out;
  }
  static JSONArray json(List<Task> tasks){JSONArray a=new JSONArray();for(Task t:tasks)a.put(t.json());return a;}
- private static void write(Context c,List<Task> tasks){prefs(c).edit().putString("items",json(tasks).toString()).apply();}
+ private static void write(Context c,List<Task> tasks){if(!prefs(c).edit().putString("items",json(tasks).toString()).commit())throw new IllegalStateException("Не удалось записать задачи");}
  static synchronized Task get(Context c,String id){if(id==null)return null;for(Task t:load(c))if(id.equals(t.id))return t;return null;}
  static synchronized void put(Context c,Task t){upsert(c,Collections.singletonList(t));}
  static synchronized void upsert(Context c,List<Task> added){
@@ -76,7 +76,7 @@ final class TaskStore {
   s.put("dark",p.getBoolean("dark",false));s.put("size",p.getInt("size",18));
   s.put("widgetColor",p.getInt("widgetColor",0));s.put("opacity",p.getInt("opacity",3));
   s.put("rows",p.getInt("rows",5));s.put("widgetCategory",p.getString("widgetCategory","Все"));
-  s.put("defaultCategory",p.getString("defaultCategory",WORK));
+  s.put("defaultCategory",p.getString("defaultCategory",WORK));s.put("systemCalendar",p.getBoolean("systemCalendar",false));
   return new JSONObject().put("format","moi-dela-backup").put("version",1).put("tasks",json(load(c))).put("settings",s);
  }
  static synchronized int restore(Context c,JSONObject data)throws JSONException {
@@ -92,7 +92,7 @@ final class TaskStore {
    e.putInt("widgetColor",Math.max(0,Math.min(3,s.optInt("widgetColor",0)))).putInt("opacity",Math.max(0,Math.min(3,s.optInt("opacity",3))));
    e.putInt("rows",Math.max(1,Math.min(5,s.optInt("rows",5))));
    String cat=s.optString("widgetCategory","Все");e.putString("widgetCategory",WORK.equals(cat)||PERSONAL.equals(cat)?cat:"Все");
-   e.putString("defaultCategory",PERSONAL.equals(s.optString("defaultCategory"))?PERSONAL:WORK);e.apply();
+   e.putString("defaultCategory",PERSONAL.equals(s.optString("defaultCategory"))?PERSONAL:WORK);e.putBoolean("systemCalendar",s.optBoolean("systemCalendar",false));e.apply();
   }
   ReminderReceiver.reschedule(c);refresh(c);return count;
  }
