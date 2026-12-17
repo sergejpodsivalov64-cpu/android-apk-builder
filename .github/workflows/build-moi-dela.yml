@@ -31,3 +31,25 @@ jobs:
           name: MoiDela-APK
           path: moi-dela/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Build device smoke test
+        working-directory: moi-dela
+        run: gradle --no-daemon assembleDebugAndroidTest
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify editor, saved tasks, draft and calendar on Android
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-boot-timeout: 300
+          script: |
+            adb install -r moi-dela/app/build/outputs/apk/debug/app-debug.apk
+            adb install -r moi-dela/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w ru.moidela.test/ru.moidela.VoiceSmokeInstrumentation | tee /tmp/moidela-smoke.txt
+            grep -q VOICE_WIDGET_SMOKE_PASS /tmp/moidela-smoke.txt

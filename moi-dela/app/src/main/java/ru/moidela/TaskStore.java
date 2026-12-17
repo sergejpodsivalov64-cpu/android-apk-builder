@@ -50,7 +50,7 @@ final class TaskStore {
     a.set(i,t);found=true;break;
    }if(!found)a.add(t);
   }
-  write(c,a);for(Task t:added)ReminderReceiver.schedule(c,t);refresh(c);
+  write(c,a);for(Task t:added)try{ReminderReceiver.schedule(c,t);}catch(RuntimeException ignored){}try{refresh(c);}catch(RuntimeException ignored){}
  }
  static synchronized void complete(Context c,String id,boolean done){
   Task t=get(c,id);if(t==null)return;t.done=done;t.doneAt=done?System.currentTimeMillis():0;

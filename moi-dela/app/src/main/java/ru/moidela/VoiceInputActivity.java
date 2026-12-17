@@ -1,0 +1,130 @@
+package ru.moidela;
+
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.content.pm.ServiceInfo;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.*;
+import android.speech.*;
+import android.text.*;
+import android.view.*;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.*;
+import java.util.*;
+
+public class VoiceInputActivity extends Activity {
+ static final int MIC=61,NOTIFY=62;
+ private EditText input;
+ private TextView status;
+ private Button voice,save;
+ private SpeechRecognizer recognizer;
+ private final Handler handler=new Handler(Looper.getMainLooper());
+ private final int BLUE=0xff3867da,FG=0xff182338;
+ private boolean recording=false,permissionPending=false,saved=false,restoring=false;
+ private String selectedDay="", category=TaskStore.WORK, beforeVoice="", lastPartial="";
+ private long dueOverride=0;
+ private int priorityOverride=-1;
+ private Runnable timeout;
+ private String diagnostic="";
+ static final String DRAFT="voice_draft",DRAFT_CAT="voice_draft_category",DRAFT_DAY="voice_draft_day";
+ private SharedPreferences prefs(){return TaskStore.prefs(this);}
+ private int dp(float x){return (int)(getResources().getDisplayMetrics().density*x+.5f);}
+ private GradientDrawable rounded(int c,int r){GradientDrawable b=new GradientDrawable();b.setColor(c);b.setCornerRadius(dp(r));return b;}
+ private TextView text(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextColor(color);t.setTextSize(size);return t;}
+ private Button button(String s){Button b=new Button(this);b.setText(s);b.setTextSize(15);b.setAllCaps(false);return b;}
+ @Override public void onCreate(Bundle b){
+  super.onCreate(b);ReminderReceiver.channel(this);
+  String c=getIntent().getStringExtra("category");if(TaskStore.WORK.equals(c)||TaskStore.PERSONAL.equals(c))category=c;else category=prefs().getString("defaultCategory",TaskStore.WORK);
+  String d=getIntent().getStringExtra("selectedDay");if(d!=null)selectedDay=d;
+  String draft=prefs().getString(DRAFT,"");
+  if(b!=null){draft=b.getString("draft",draft);category=b.getString("category",category);selectedDay=b.getString("day",selectedDay);}
+  else if(!draft.trim().isEmpty()){category=prefs().getString(DRAFT_CAT,category);selectedDay=prefs().getString(DRAFT_DAY,selectedDay);}
+  build(draft);
+ }
+ private void build(String draft){
+  LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(20),dp(17),dp(20),dp(15));root.setBackground(rounded(Color.WHITE,19));
+  TextView title=text("Новая задача",23,FG);title.setTypeface(null,Typeface.BOLD);root.addView(title);
+  String meta=category;long selected=CalendarData.date(selectedDay);if(selected>0)meta+=" · "+CalendarData.label(selected);TextView subtitle=text(meta,13,0xff61718a);subtitle.setPadding(0,dp(3),0,dp(8));root.addView(subtitle);
+  input=new EditText(this);input.setId(View.generateViewId());input.setTextSize(18);input.setTextColor(FG);input.setHint("Текст задачи");input.setHintTextColor(0xff8794a8);
+  input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+  input.setMinLines(2);input.setMaxLines(5);input.setGravity(Gravity.TOP|Gravity.START);
+  root.addView(input,new LinearLayout.LayoutParams(-1,-2));input.setText(draft);input.setSelection(input.length());
+  status=text(draft.isEmpty()?"Нажми микрофон на клавиатуре и говори. Текст появится прямо здесь.":"Черновик восстановлен. Проверь текст и сохрани.",14,0xff53657d);status.setPadding(0,dp(7),0,dp(8));root.addView(status);
+  LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);root.addView(row);
+  voice=button("🎙 Микрофон");voice.setOnClickListener(v->{if(recording)stopListening();else startWithPermission();});row.addView(voice,new LinearLayout.LayoutParams(0,-2,1));
+  Button keyboard=button("Клавиатура");keyboard.setOnClickListener(v->{stopCapture();showKeyboard();message("Используй микрофон на клавиатуре.");});row.addView(keyboard,new LinearLayout.LayoutParams(0,-2,1));
+  save=button("Сохранить задачу");save.setTextColor(Color.WHITE);save.setBackgroundTintList(android.content.res.ColorStateList.valueOf(BLUE));save.setOnClickListener(v->saveTask());root.addView(save,new LinearLayout.LayoutParams(-1,dp(54)));
+  Button close=button("Закрыть");close.setOnClickListener(v->{persistDraft();finish();});root.addView(close,new LinearLayout.LayoutParams(-1,-2));
+  Button clear=button("Очистить черновик");clear.setTextSize(13);clear.setOnClickListener(v->{stopCapture();input.setText("");message("Черновик очищен.");});root.addView(clear,new LinearLayout.LayoutParams(-1,-2));
+  ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.addView(root);setContentView(scroll);
+  getWindow().setLayout(Math.min(getResources().getDisplayMetrics().widthPixels-dp(24),dp(450)),WindowManager.LayoutParams.WRAP_CONTENT);
+  getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+  input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int st,int before,int count){if(!restoring)persistDraft();}public void afterTextChanged(Editable e){}});
+  input.requestFocus();input.postDelayed(()->{if(!isFinishing()&&!recording)showKeyboard();},200);
+ }
+ private void showKeyboard(){if(input==null)return;input.requestFocus();getSystemService(InputMethodManager.class).showSoftInput(input,InputMethodManager.SHOW_IMPLICIT);}
+ private void hideKeyboard(){if(input!=null)getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(),0);}
+ private void message(String s){if(status!=null)status.setText(s);}
+ private void persistDraft(){if(input==null||saved)return;prefs().edit().putString(DRAFT,input.getText().toString()).putString(DRAFT_CAT,category).putString(DRAFT_DAY,selectedDay).apply();}
+ private void commitDraft(){if(input==null||saved)return;prefs().edit().putString(DRAFT,input.getText().toString()).putString(DRAFT_CAT,category).putString(DRAFT_DAY,selectedDay).commit();}
+ private void clearDraft(){prefs().edit().remove(DRAFT).remove(DRAFT_CAT).remove(DRAFT_DAY).commit();}
+ private void trace(String event){diagnostic=event;prefs().edit().putString("lastVoiceDiagnostic",event).apply();}
+ private long defaultDue(){long date=CalendarData.date(selectedDay);if(date==0||date<CalendarData.day(System.currentTimeMillis()).getTimeInMillis())return 0;
+  Calendar c=CalendarData.day(date);c.set(Calendar.HOUR_OF_DAY,9);if(c.getTimeInMillis()<=System.currentTimeMillis()){c=Calendar.getInstance();c.add(Calendar.HOUR_OF_DAY,1);c.set(Calendar.MINUTE,0);c.set(Calendar.SECOND,0);if(!selectedDay.equals(CalendarData.key(c.getTimeInMillis())))return 0;}return c.getTimeInMillis();}
+ private void saveTask(){
+  if(saved)return;stopCapture();String content=input.getText().toString().trim();if(content.isEmpty()){input.setError("Нужен текст задачи");return;}
+  ArrayList<TaskStore.Task> tasks=VoiceParser.parse(content,category);if(tasks.isEmpty()){input.setError("Не удалось выделить задачу");return;}
+  long due=defaultDue();for(TaskStore.Task t:tasks)if(t.due==0&&due>0)t.due=due;
+  save.setEnabled(false);message("Сохраняю задачу…");
+  try{
+   TaskStore.upsert(this,tasks);
+   for(TaskStore.Task t:tasks)if(TaskStore.get(this,t.id)==null)throw new IllegalStateException("Нет записанной задачи");
+  }catch(Exception e){save.setEnabled(true);trace("ошибка сохранения: "+e.getClass().getSimpleName());message("Не удалось сохранить. Черновик остался — попробуй ещё раз.");commitDraft();return;}
+  saved=true;clearDraft();trace("сохранено задач: "+tasks.size());message("Сохранено");hideKeyboard();Toast.makeText(this,tasks.size()==1?"Задача сохранена":"Сохранено задач: "+tasks.size(),Toast.LENGTH_SHORT).show();
+  boolean reminder=false;for(TaskStore.Task t:tasks)if(t.due>0)reminder=true;
+  if(reminder&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+   permissionPending=true;requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},NOTIFY);
+  }else finish();
+ }
+ private void startWithPermission(){
+  if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){permissionPending=true;requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},MIC);return;}
+  startCapture();
+ }
+ @Override public void onRequestPermissionsResult(int code,String[] p,int[] results){
+  super.onRequestPermissionsResult(code,p,results);permissionPending=false;
+  boolean granted=results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED;
+  if(code==MIC){if(granted)startCapture();else{message("Нет разрешения на встроенный микрофон. Можно диктовать через клавиатуру.");showKeyboard();}}
+  else if(code==NOTIFY){if(granted)ReminderReceiver.reschedule(this);else Toast.makeText(this,"Для напоминаний разреши уведомления",Toast.LENGTH_SHORT).show();finish();}
+ }
+ private Intent speechIntent(){return new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU").putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true).putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,3);}
+ private void startCapture(){
+  if(recording)return;if(!SpeechRecognizer.isRecognitionAvailable(this)){message("Встроенная служба недоступна. Используй микрофон клавиатуры.");trace("нет встроенной службы");showKeyboard();return;}
+  hideKeyboard();beforeVoice=input.getText().toString().trim();lastPartial="";message("Включаю микрофон…");trace("запуск встроенного микрофона");
+  try{
+   final SpeechRecognizer active=SpeechRecognizer.createSpeechRecognizer(this);recognizer=active;recording=true;voice.setText("Остановить");
+   active.setRecognitionListener(new RecognitionListener(){
+    boolean current(){return recognizer==active&&!isFinishing();}
+    public void onReadyForSpeech(Bundle p){if(current()){message("Слушаю… Говори.");trace("микрофон готов");}}
+    public void onBeginningOfSpeech(){}public void onRmsChanged(float r){}public void onBufferReceived(byte[] b){}
+    public void onEndOfSpeech(){if(current()){message("Распознаю…");scheduleTimeout(12000);}}
+    public void onPartialResults(Bundle b){if(current()){String s=first(b);if(!s.isEmpty()){lastPartial=s;insertSpeech(s);trace("получен промежуточный текст");}}}
+    public void onEvent(int e,Bundle b){}
+    public void onError(int e){if(current()){trace("ошибка распознавания "+e);boolean partial=!lastPartial.isEmpty();stopCapture();message(partial?"Часть текста получена. Проверь и сохрани.":"Не удалось распознать (код "+e+"). Используй микрофон клавиатуры.");if(!partial)showKeyboard();}}
+    public void onResults(Bundle b){if(current()){String s=first(b);if(!s.isEmpty())insertSpeech(s);boolean has=!s.isEmpty()||!lastPartial.isEmpty();trace(has?"получен текст":"пустой результат");stopCapture();message(has?"Текст получен. Нажми «Сохранить задачу».":"Пустой результат. Попробуй микрофон клавиатуры.");if(!has)showKeyboard();}}
+   });active.startListening(speechIntent());scheduleTimeout(60000);
+  }catch(Exception e){trace("ошибка запуска "+e.getClass().getSimpleName());stopCapture();message("Не удалось включить микрофон. Используй клавиатуру.");showKeyboard();}
+ }
+ private String first(Bundle b){if(b==null)return "";try{ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);if(a!=null)for(String s:a)if(s!=null&&!s.trim().isEmpty())return s.trim();}catch(Exception ignored){}return "";}
+ private void insertSpeech(String s){String combined=beforeVoice.isEmpty()?s:beforeVoice+"\n"+s;input.setText(combined);input.setSelection(input.length());commitDraft();}
+ private void scheduleTimeout(long ms){if(timeout!=null)handler.removeCallbacks(timeout);timeout=()->{trace("время ожидания истекло");boolean partial=!lastPartial.isEmpty();stopCapture();message(partial?"Текст получен частично. Проверь и сохрани.":"Нет ответа от службы. Используй микрофон клавиатуры.");if(!partial)showKeyboard();};handler.postDelayed(timeout,ms);}
+ private void stopListening(){if(recognizer==null)return;try{voice.setEnabled(false);message("Распознаю…");recognizer.stopListening();scheduleTimeout(12000);}catch(Exception e){stopCapture();message("Запись остановлена. Проверь текст.");}}
+ private void stopCapture(){if(timeout!=null){handler.removeCallbacks(timeout);timeout=null;}SpeechRecognizer old=recognizer;recognizer=null;recording=false;if(old!=null){try{old.cancel();}catch(Exception ignored){}try{old.destroy();}catch(Exception ignored){}}if(voice!=null){voice.setText("🎙 Микрофон");voice.setEnabled(true);}}
+ @Override protected void onSaveInstanceState(Bundle b){if(input!=null)b.putString("draft",input.getText().toString());b.putString("category",category);b.putString("day",selectedDay);super.onSaveInstanceState(b);}
+ @Override protected void onPause(){commitDraft();super.onPause();}
+ @Override protected void onStop(){stopCapture();super.onStop();}
+ @Override protected void onDestroy(){stopCapture();super.onDestroy();}
+}

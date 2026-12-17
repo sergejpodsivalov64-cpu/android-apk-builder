@@ -20,46 +20,26 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 
 public class MainActivity extends Activity {
- static final int MIC=41, SYSTEM_VOICE=42, NOTIFY=43, BACKUP=44, RESTORE=45, CALENDAR_PERMISSION=46;
+ static final int NOTIFY=43, BACKUP=44, RESTORE=45, CALENDAR_PERMISSION=46;
  static final int BLUE=0xff3867da;
  private LinearLayout root,list,categoryBar,tabBar;
  private TextView summary;
  private String filter="Все";
- private boolean archive=false, dark=false, transition=false, switchingVoice=false, waitingExternal=false, permissionPending=false;
+ private boolean archive=false, dark=false, permissionPending=false;
  private int bg,fg,muted,card;
  private boolean lastNotificationAllowed=false;
- private AlertDialog voiceDialog,reviewDialog;
- private EditText reviewInput;
- private TextView reviewStatus;
  private String selectedDay="";
- private boolean reviewAutoPending=false;
- private SpeechRecognizer recognizer;
- private boolean holding=false,released=false,listening=false;
- private String pendingResult=null;
- private final Handler handler=new Handler(Looper.getMainLooper());
- private Runnable timeout;
  protected boolean quickMode(){return false;}
  private SharedPreferences prefs(){return TaskStore.prefs(this);}
  private int dp(float x){return (int)(getResources().getDisplayMetrics().density*x+.5f);}
  private void colors(){dark=prefs().getBoolean("dark",false);bg=dark?0xff0f1728:0xfff4f6fb;fg=dark?0xfff5f7fc:0xff15243b;muted=dark?0xffaebcd1:0xff63748d;card=dark?0xff1a273d:Color.WHITE;}
  @Override public void onCreate(Bundle b){
   super.onCreate(b);ReminderReceiver.channel(this);lastNotificationAllowed=ReminderReceiver.allowed(this);colors();
-  if(b!=null){waitingExternal=b.getBoolean("waitingVoice");selectedDay=b.getString("selectedDay","");}
-  if(!quickMode()){
-   if(getIntent().getBooleanExtra("voice",false)){startActivity(new Intent(this,QuickVoiceActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));finish();return;}
-   showMain();
-  }
-  if(b!=null&&b.getBoolean("reviewOpen")){
-   showReview(b.getString("reviewText",""),waitingExternal?"Ожидаю результат диктовки…":"Проверь текст и сохрани.",false);return;
-  }
-  if(quickMode()&&!waitingExternal)openQuick(getIntent());
+  if(quickMode()){openQuick(getIntent());return;}
+  if(getIntent().getBooleanExtra("voice",false)){startActivity(new Intent(this,VoiceInputActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));finish();return;}
+  showMain();
  }
- @Override protected void onSaveInstanceState(Bundle b){
-  b.putBoolean("waitingVoice",waitingExternal);b.putString("selectedDay",selectedDay);
-  if(reviewDialog!=null&&reviewDialog.isShowing()){b.putBoolean("reviewOpen",true);b.putString("reviewText",reviewInput.getText().toString());}
-  super.onSaveInstanceState(b);
- }
- @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);if(quickMode()&&!waitingExternal&&(reviewDialog==null||!reviewDialog.isShowing()))openQuick(i);}
+ @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);if(quickMode())openQuick(i);}
  private void openQuick(Intent i){
   selectedDay=i.getStringExtra("selectedDay");if(selectedDay==null)selectedDay="";
   String kind=i.getStringExtra("category");if(TaskStore.WORK.equals(kind)||TaskStore.PERSONAL.equals(kind))filter=kind;
@@ -161,7 +141,7 @@ public class MainActivity extends Activity {
  }
  private LinearLayout dialogBox(){LinearLayout b=vertical();b.setPadding(dp(22),dp(6),dp(22),dp(8));return b;}
  private ScrollView scroll(LinearLayout b){ScrollView sc=new ScrollView(this);sc.setFillViewport(false);sc.addView(b);return sc;}
- private void finishQuick(){if(quickMode()&&!transition&&!waitingExternal&&!permissionPending&&!isFinishing())finish();}
+ private void finishQuick(){if(quickMode()&&!permissionPending&&!isFinishing())finish();}
  private void requestNotificationIfNeeded(){
   if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
    permissionPending=true;requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},NOTIFY);
@@ -237,113 +217,18 @@ public class MainActivity extends Activity {
    if(calendarSync.isChecked()&&checkSelfPermission(android.Manifest.permission.READ_CALENDAR)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.READ_CALENDAR},CALENDAR_PERMISSION);
   }).show();
  }
- private void showVoice(){showReview("","Нажми «Диктовка» и скажи задачу.",true);}
- private void showReview(String initial,String status,boolean autoLaunch){
-  if(reviewDialog!=null&&reviewDialog.isShowing()){
-   if(initial!=null&&!initial.isEmpty())reviewInput.setText(initial);reviewStatus.setText(status);return;
-  }
-  LinearLayout b=dialogBox();reviewStatus=text(status,14,0xff53657d);reviewStatus.setPadding(0,dp(6),0,dp(6));b.addView(reviewStatus);
-  if(!selectedDay.isEmpty()&&defaultDue()>0)b.addView(text("Дата задачи: "+CalendarData.label(CalendarData.date(selectedDay)),13,BLUE));
-  reviewInput=new EditText(this);reviewInput.setHint("Текст задачи");reviewInput.setText(initial);reviewInput.setTextSize(18);reviewInput.setMinLines(2);
-  reviewInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);b.addView(reviewInput);
-  Button system=button("🎙  Диктовка");system.setBackgroundTintList(ColorStateList.valueOf(BLUE));system.setTextColor(Color.WHITE);b.addView(system);
-  Button nativeButton=button("Встроенный микрофон");b.addView(nativeButton);
-  TextView note=text("Можно исправить текст или использовать микрофон клавиатуры. Для нескольких дел скажи «следующая задача».",12,0xff63748d);b.addView(note);
-  AlertDialog d=new AlertDialog.Builder(this).setTitle("Добавить задачу").setView(scroll(b)).setPositiveButton("Сохранить",null).setNegativeButton("Отмена",null).create();reviewDialog=d;
-  system.setOnClickListener(v->launchSystemFromReview());nativeButton.setOnClickListener(v->showNativeVoice());
-  d.setOnShowListener(x->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-   String content=reviewInput.getText().toString().trim();if(content.isEmpty()){reviewInput.setError("Нужен текст задачи");return;}
-   if(addSpoken(content)){d.dismiss();finishQuick();}else reviewStatus.setText("Не удалось сохранить. Текст остался в поле.");
-  }));
-  d.setOnDismissListener(x->{if(reviewDialog==d){reviewDialog=null;reviewInput=null;reviewStatus=null;}reviewAutoPending=false;finishQuick();});
-  d.show();if(d.getWindow()!=null)d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-  if(autoLaunch){reviewAutoPending=true;handler.postDelayed(()->{if(reviewAutoPending&&reviewDialog==d&&d.isShowing()&&!isFinishing()){reviewAutoPending=false;launchSystemFromReview();}},250);}
- }
- private void launchSystemFromReview(){
-  if(waitingExternal)return;if(reviewStatus!=null)reviewStatus.setText("Ожидаю результат диктовки…");
-  if(!systemVoice()&&reviewStatus!=null)reviewStatus.setText("Системная диктовка недоступна. Попробуй встроенный микрофон или клавиатуру.");
- }
- private void showNativeVoice(){
-  if(voiceDialog!=null&&voiceDialog.isShowing())return;
-  if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
-   permissionPending=true;requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},MIC);return;
-  }
-  openVoiceDialog();
+ private void showVoice(){
+  Intent i=new Intent(this,VoiceInputActivity.class).putExtra("category",defaultCategory()).putExtra("selectedDay",selectedDay);
+  if(quickMode()){i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);finish();}else startActivity(i);
  }
  @Override public void onRequestPermissionsResult(int code,String[] p,int[] result){
   super.onRequestPermissionsResult(code,p,result);permissionPending=false;
   boolean granted=result.length>0&&result[0]==PackageManager.PERMISSION_GRANTED;
-  if(code==MIC){if(granted)openVoiceDialog();else if(reviewStatus!=null)reviewStatus.setText("Нет разрешения на микрофон. Используй системную диктовку или клавиатуру.");}
-  else if(code==NOTIFY){if(granted)ReminderReceiver.reschedule(this);else toast("Напоминания требуют разрешения на уведомления");finishQuick();}
+  if(code==NOTIFY){if(granted)ReminderReceiver.reschedule(this);else toast("Напоминания требуют разрешения на уведомления");finishQuick();}
   else if(code==CALENDAR_PERMISSION){if(!granted)toast("События телефона недоступны без разрешения");TaskStore.refresh(this);}
- }
- private void openVoiceDialog(){
-  LinearLayout b=dialogBox();TextView hint=text("Нажми, дождись надписи «Слушаю» и говори.",17,0xff15243b);hint.setPadding(0,dp(8),0,dp(10));b.addView(hint);
-  Button press=button("🎙  Начать диктовку");press.setBackgroundTintList(ColorStateList.valueOf(BLUE));press.setTextColor(Color.WHITE);b.addView(press,new LinearLayout.LayoutParams(-1,dp(64)));
-  AlertDialog d=new AlertDialog.Builder(this).setTitle("Встроенный микрофон").setView(b).setNegativeButton("Назад",null).create();voiceDialog=d;
-  boolean available=SpeechRecognizer.isRecognitionAvailable(this);press.setEnabled(available);if(!available)hint.setText("Встроенная служба недоступна.");
-  press.setOnClickListener(v->{
-   if(recognizer==null){holding=false;released=true;pendingResult=null;press.setText("Остановить и распознать");startSpeech(hint,d,press);}
-   else if(listening){released=true;hint.setText("Распознаю…");press.setEnabled(false);try{recognizer.stopListening();scheduleTimeout(hint,press,12000);}catch(Exception ex){speechFailed(hint,press,"Не удалось завершить запись.");}}
-  });
-  d.setOnDismissListener(dd->{stopSpeech();if(voiceDialog==d)voiceDialog=null;});d.show();
- }
- private Intent voiceIntent(){return new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU").putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,3);}
- private void startSpeech(TextView hint,AlertDialog d,Button press){
-  hint.setText("Включаю микрофон…");
-  try{
-   final SpeechRecognizer active=SpeechRecognizer.createSpeechRecognizer(this);recognizer=active;listening=true;
-   active.setRecognitionListener(new RecognitionListener(){
-    boolean current(){return recognizer==active&&d.isShowing();}
-    public void onReadyForSpeech(Bundle p){if(current())hint.setText("Слушаю… Говори.");}
-    public void onBeginningOfSpeech(){}public void onRmsChanged(float r){}public void onBufferReceived(byte[] b){}
-    public void onEndOfSpeech(){if(current())hint.setText("Распознаю…");}
-    public void onPartialResults(Bundle b){if(current()){String s=first(b);if(s!=null)hint.setText(s);}}
-    public void onEvent(int t,Bundle b){}
-    public void onError(int e){if(current())speechFailed(hint,press,speechError(e));}
-    public void onResults(Bundle b){if(!current())return;String result=first(b);
-     if(result==null){speechFailed(hint,press,"Не расслышал. Попробуй ещё раз.");return;}
-     clearRecognizer();d.dismiss();showReview(result,"Результат получен. Проверь текст и нажми «Сохранить».",false);
-    }
-   });
-   active.startListening(voiceIntent().putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true));scheduleTimeout(hint,press,60000);
-  }catch(Exception e){speechFailed(hint,press,"Не удалось включить микрофон. Попробуй обычную диктовку.");}
- }
- private String first(Bundle b){if(b==null)return null;ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);if(a!=null)for(String s:a)if(s!=null&&!s.trim().isEmpty())return s.trim();return null;}
- private void scheduleTimeout(TextView hint,Button press,long ms){if(timeout!=null)handler.removeCallbacks(timeout);timeout=()->speechFailed(hint,press,"Нет ответа. Попробуй обычную диктовку.");handler.postDelayed(timeout,ms);}
- private void speechFailed(TextView hint,Button press,String s){stopSpeech();press.setPressed(false);press.setEnabled(true);press.setText("🎙  Начать диктовку");hint.setText(s);}
- private String speechError(int e){switch(e){case 1:case 2:return "Ошибка сети. Проверь интернет.";case 3:return "Ошибка микрофона.";case 6:case 7:return "Речь не распознана. Дождись надписи «Слушаю».";case 8:return "Служба занята. Попробуй ещё раз.";case 9:return "Нет доступа к микрофону.";case 12:case 13:return "Русский язык недоступен. Попробуй системную диктовку.";default:return "Ошибка распознавания ("+e+"). Попробуй обычную диктовку.";}}
- private void clearRecognizer(){if(timeout!=null){handler.removeCallbacks(timeout);timeout=null;}SpeechRecognizer old=recognizer;recognizer=null;listening=false;if(old!=null){try{old.cancel();}catch(Exception ignored){}try{old.destroy();}catch(Exception ignored){}}}
- private void stopSpeech(){holding=false;released=false;pendingResult=null;clearRecognizer();}
- private boolean addSpoken(String s){
-  ArrayList<TaskStore.Task> tasks=VoiceParser.parse(s,defaultCategory());if(tasks.isEmpty()){toast("Нет задачи для сохранения");return false;}
-  long date=defaultDue();for(TaskStore.Task t:tasks)if(t.due==0&&date>0)t.due=date;
-  try{TaskStore.upsert(this,tasks);}catch(Exception e){toast("Ошибка записи задач");return false;}
-  boolean due=false;for(TaskStore.Task t:tasks){if(TaskStore.get(this,t.id)==null){toast("Не удалось проверить сохранение");return false;}if(t.due>0)due=true;}
-  if(due)requestNotificationIfNeeded();refresh();toast(tasks.size()==1?"Задача добавлена":"Добавлено задач: "+tasks.size());return true;
- }
- private boolean systemVoice(){
-  waitingExternal=true;
-  try{startActivityForResult(voiceIntent().putExtra(RecognizerIntent.EXTRA_PROMPT,"Скажи, что нужно сделать"),SYSTEM_VOICE);return true;}
-  catch(Exception e){waitingExternal=false;return false;}
- }
- private String resultText(Intent data){
-  if(data==null)return "";Bundle extras=data.getExtras();if(extras==null)return "";
-  for(String key:new String[]{RecognizerIntent.EXTRA_RESULTS,SpeechRecognizer.RESULTS_RECOGNITION,Intent.EXTRA_TEXT}){
-   try{Object value=extras.get(key);if(value instanceof CharSequence&&!value.toString().trim().isEmpty())return value.toString().trim();
-    if(value instanceof List)for(Object item:(List<?>)value)if(item instanceof CharSequence&&!item.toString().trim().isEmpty())return item.toString().trim();
-    if(value instanceof CharSequence[])for(CharSequence item:(CharSequence[])value)if(item!=null&&!item.toString().trim().isEmpty())return item.toString().trim();
-   }catch(Exception ignored){}
-  }return "";
  }
  @Override protected void onActivityResult(int request,int result,Intent data){
   super.onActivityResult(request,result,data);
-  if(request==SYSTEM_VOICE){
-   waitingExternal=false;String recognized=resultText(data);
-   if(!recognized.isEmpty())showReview(recognized,"Результат получен. Проверь текст и нажми «Сохранить».",false);
-   else showReview("","Служба не передала текст. Повтори диктовку или введи задачу вручную.",false);
-   return;
-  }
   if(result!=RESULT_OK||data==null||data.getData()==null)return;
   Uri uri=data.getData();
   try{
@@ -353,6 +238,4 @@ public class MainActivity extends Activity {
    }
   }catch(Exception e){toast(request==RESTORE?"Не удалось восстановить: проверь файл":"Не удалось сохранить копию");}
  }
- @Override protected void onStop(){stopSpeech();super.onStop();}
- @Override protected void onDestroy(){stopSpeech();super.onDestroy();}
 }

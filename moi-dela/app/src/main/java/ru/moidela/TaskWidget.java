@@ -27,7 +27,7 @@ public class TaskWidget extends AppWidgetProvider {
   {R.drawable.widget_bg_3_0,R.drawable.widget_bg_3_1,R.drawable.widget_bg_3_2,R.drawable.widget_bg_3_3}
  };
  private PendingIntent quick(Context c,String kind,String taskId,String date,int wid){
-  Intent i=new Intent(c,QuickVoiceActivity.class).setData(Uri.parse("moidela://"+kind+"/"+wid+"/"+(taskId==null?"-":Uri.encode(taskId))+"/"+(date==null?"-":date))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP);
+  Intent i=new Intent(c,"voice".equals(kind)?VoiceInputActivity.class:QuickVoiceActivity.class).setData(Uri.parse("moidela://"+kind+"/"+wid+"/"+(taskId==null?"-":Uri.encode(taskId))+"/"+(date==null?"-":date))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP);
   if("manual".equals(kind))i.putExtra("manual",true);if(taskId!=null)i.putExtra("editId",taskId);
   if(date!=null&&!date.isEmpty())i.putExtra("selectedDay",date);
   if("events".equals(kind))i.putExtra("showDay",true);
@@ -58,27 +58,33 @@ public class TaskWidget extends AppWidgetProvider {
   for(int id:ids){
    RemoteViews v=new RemoteViews(c.getPackageName(),R.layout.widget);
    Bundle opts=m.getAppWidgetOptions(id);int h=opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,420);
-   boolean compact=h<310;String chosen=p.getString(CalendarWidgetActions.dateKey(id),"");
+   boolean compact=h<320;String chosen=p.getString(CalendarWidgetActions.dateKey(id),"");
    long month=p.getLong(CalendarWidgetActions.monthKey(id),CalendarData.monthStart(System.currentTimeMillis()).getTimeInMillis());
    Calendar first=CalendarData.monthStart(month);int displayedMonth=first.get(Calendar.MONTH);
    Calendar grid=CalendarData.weekStart(first);
+   int offset=(first.get(Calendar.DAY_OF_WEEK)+5)%7;int weeks=(offset+first.getActualMaximum(Calendar.DAY_OF_MONTH)+6)/7;
+   int calendarTarget=compact?104:Math.round(h*0.66f);int cellHeight=compact?34:Math.max(28,Math.min(56,(calendarTarget-62)/weeks));
    if(compact){
     long selected=CalendarData.date(chosen);
     if(selected!=0&&CalendarData.monthStart(selected).getTimeInMillis()==first.getTimeInMillis())grid=CalendarData.weekStart(CalendarData.day(selected));
     else if(CalendarData.monthStart(System.currentTimeMillis()).getTimeInMillis()==first.getTimeInMillis())grid=CalendarData.weekStart(CalendarData.day(System.currentTimeMillis()));
    }
-   Calendar end=(Calendar)grid.clone();end.add(Calendar.DATE,compact?7:42);
+   Calendar end=(Calendar)grid.clone();end.add(Calendar.DATE,compact?7:weeks*7);
    Map<String,List<CalendarData.Event>> events=CalendarData.events(c,grid.getTimeInMillis(),end.getTimeInMillis());
    v.setInt(R.id.widget_root,"setBackgroundResource",BG[color][alpha]);
    v.setTextViewText(R.id.month_title,CalendarData.month(month));v.setTextColor(R.id.month_title,fg);
    v.setTextColor(R.id.prev_month,fg);v.setTextColor(R.id.next_month,fg);v.setTextColor(R.id.today,muted);
    v.setOnClickPendingIntent(R.id.prev_month,action(c,"PREV_MONTH",id,null));v.setOnClickPendingIntent(R.id.next_month,action(c,"NEXT_MONTH",id,null));v.setOnClickPendingIntent(R.id.today,action(c,"TODAY",id,null));
    for(int wd:WEEKDAYS)v.setTextColor(wd,muted);
-   for(int w=0;w<WEEKS.length;w++)v.setViewVisibility(WEEKS[w],compact&&w>0?View.GONE:View.VISIBLE);
+   for(int w=0;w<WEEKS.length;w++){
+    v.setViewVisibility(WEEKS[w],w>=(compact?1:weeks)?View.GONE:View.VISIBLE);
+    if(android.os.Build.VERSION.SDK_INT>=31)v.setViewLayoutHeight(WEEKS[w],cellHeight,TypedValue.COMPLEX_UNIT_DIP);
+   }
    Calendar d=(Calendar)grid.clone();
-   for(int j=0;j<(compact?7:42);j++){
+   for(int j=0;j<(compact?7:weeks*7);j++){
     String key=CalendarData.key(d.getTimeInMillis());boolean selected=key.equals(chosen),isToday=key.equals(today),dot=dueDays.contains(key)||events.containsKey(key),same=d.get(Calendar.MONTH)==displayedMonth;
     v.setTextViewText(DAYS[j],""+d.get(Calendar.DAY_OF_MONTH)+(dot?"·":""));
+    v.setTextViewTextSize(DAYS[j],TypedValue.COMPLEX_UNIT_SP,cellHeight>=43?19:cellHeight>=34?17:15);
     v.setTextColor(DAYS[j],selected?Color.WHITE:!same?muted:dot?marked:fg);
     v.setInt(DAYS[j],"setBackgroundResource",selected?R.drawable.calendar_selected:isToday?R.drawable.calendar_today:0);
     v.setOnClickPendingIntent(DAYS[j],action(c,"DAY",id,key));d.add(Calendar.DATE,1);
@@ -93,7 +99,7 @@ public class TaskWidget extends AppWidgetProvider {
    v.setViewVisibility(R.id.cal_events,hasEvents?View.VISIBLE:View.GONE);v.setTextColor(R.id.cal_events,muted);
    if(hasEvents){String info="Календарь: "+onDay.get(0).label();if(onDay.size()>1)info+="  +"+(onDay.size()-1);v.setTextViewText(R.id.cal_events,info);v.setOnClickPendingIntent(R.id.cal_events,quick(c,"events",null,chosen,id));}
    // Preserve the month display and input buttons on smaller launcher grids.
-   int baseline=(compact?154:284)+(hasEvents?26:0),rowHeight=size>=20?54:40;
+   int baseline=62+cellHeight*(compact?1:weeks)+105+(hasEvents?26:0),rowHeight=size>=20?54:40;
    int capacity=Math.max(0,Math.min(p.getInt("rows",5),Math.max(1,(h-baseline)/rowHeight)));
    v.setViewVisibility(R.id.empty,tasks.isEmpty()?View.VISIBLE:View.GONE);
    v.setTextViewText(R.id.empty,chosen.isEmpty()?"Нет активных задач":"Нет дел на эту дату");
