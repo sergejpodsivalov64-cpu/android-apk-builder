@@ -5,10 +5,11 @@ import java.util.regex.*;
 
 final class VoiceParser {
  static final Pattern TIME=Pattern.compile("^(?:(?:напомни(?: мне)?|напоминание)\\s*[:,]?\\s*)?(?:(послезавтра|завтра|сегодня)\\s+)?в\\s+(\\d{1,2})(?:[:.](\\d{2})|\\s+(\\d{2})\\s*минут(?:ы)?)?(?:\\s+(утра|вечера|дня|ночи))?\\s*[,.:—-]?\\s+(.+)$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE);
- static final Pattern REL=Pattern.compile("^(?:напомни(?: мне)?\\s*)?через\\s+(\\d+)\\s+(минут\\w*|час\\w*)\\s*[,.:—-]?\\s+(.+)$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE|Pattern.UNICODE_CHARACTER_CLASS);
+ static final Pattern REL=Pattern.compile("^(?:напомни(?: мне)?\\s*)?через\\s+(\\d+)\\s+(минут[а-яё]*|час[а-яё]*)\\s*[,.:—-]?\\s+(.+)$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE);
+ static final Pattern SPLIT=Pattern.compile("[;\\n]+|(?:^|\\s|[,.])(?:следующая задача|ещ[её] задача|новая задача)\\s*[:.,-]?\\s*",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE);
  static ArrayList<TaskStore.Task> parse(String text,String defaultCategory){
   ArrayList<TaskStore.Task> out=new ArrayList<>();
-  String[] pieces=text.split("(?iu)[;\\n]+|(?:^|\\s|[,.])(?:следующая задача|ещ[её] задача|новая задача)\\s*[:.,-]?\\s*");
+  String[] pieces=SPLIT.split(text);
   for(String raw:pieces){String s=raw.trim().replaceFirst("^[,.:;—-]+\\s*","");if(s.isEmpty())continue;
    TaskStore.Task t=new TaskStore.Task();t.category=defaultCategory;
    boolean changed=true;while(changed){changed=false;String low=s.toLowerCase(Locale.ROOT);

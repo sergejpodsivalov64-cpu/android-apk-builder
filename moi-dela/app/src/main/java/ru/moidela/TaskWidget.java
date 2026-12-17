@@ -28,7 +28,7 @@ public class TaskWidget extends AppWidgetProvider {
  };
  private PendingIntent quick(Context c,String kind,String taskId,String date,int wid){
   Intent i=new Intent(c,"voice".equals(kind)?VoiceInputActivity.class:QuickVoiceActivity.class).setData(Uri.parse("moidela://"+kind+"/"+wid+"/"+(taskId==null?"-":Uri.encode(taskId))+"/"+(date==null?"-":date))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP);
-  if("manual".equals(kind))i.putExtra("manual",true);if(taskId!=null)i.putExtra("editId",taskId);
+  if("voice".equals(kind))i.putExtra("autoDictate",true);if("manual".equals(kind))i.putExtra("manual",true);if(taskId!=null)i.putExtra("editId",taskId);
   if(date!=null&&!date.isEmpty())i.putExtra("selectedDay",date);
   if("events".equals(kind))i.putExtra("showDay",true);
   i.putExtra("category",TaskStore.prefs(c).getString("widgetCategory","Все"));

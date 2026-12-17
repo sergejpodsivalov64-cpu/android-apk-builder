@@ -17,14 +17,15 @@ import android.widget.*;
 import java.util.*;
 
 public class VoiceInputActivity extends Activity {
- static final int MIC=61,NOTIFY=62;
+ static final int MIC=61,NOTIFY=62,SYSTEM=63;
  private EditText input;
  private TextView status;
  private Button voice,save;
  private SpeechRecognizer recognizer;
  private final Handler handler=new Handler(Looper.getMainLooper());
  private final int BLUE=0xff3867da,FG=0xff182338;
- private boolean recording=false,permissionPending=false,saved=false,restoring=false;
+ private boolean recording=false,permissionPending=false,saved=false,restoring=false,waitingSystem=false;
+ private String beforeSystem="";
  private String selectedDay="", category=TaskStore.WORK, beforeVoice="", lastPartial="";
  private long dueOverride=0;
  private int priorityOverride=-1;
@@ -41,11 +42,12 @@ public class VoiceInputActivity extends Activity {
   String c=getIntent().getStringExtra("category");if(TaskStore.WORK.equals(c)||TaskStore.PERSONAL.equals(c))category=c;else category=prefs().getString("defaultCategory",TaskStore.WORK);
   String d=getIntent().getStringExtra("selectedDay");if(d!=null)selectedDay=d;
   String draft=prefs().getString(DRAFT,"");
-  if(b!=null){draft=b.getString("draft",draft);category=b.getString("category",category);selectedDay=b.getString("day",selectedDay);}
+  if(b!=null){draft=b.getString("draft",draft);category=b.getString("category",category);selectedDay=b.getString("day",selectedDay);waitingSystem=b.getBoolean("waitingSystem");beforeSystem=b.getString("beforeSystem","");}
   else if(!draft.trim().isEmpty()){category=prefs().getString(DRAFT_CAT,category);selectedDay=prefs().getString(DRAFT_DAY,selectedDay);}
-  build(draft);
+  boolean auto=b==null&&draft.trim().isEmpty()&&getIntent().getBooleanExtra("autoDictate",false);
+  build(draft,auto);
  }
- private void build(String draft){
+ private void build(String draft,boolean auto){
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(20),dp(17),dp(20),dp(15));root.setBackground(rounded(Color.WHITE,19));
   TextView title=text("Новая задача",23,FG);title.setTypeface(null,Typeface.BOLD);root.addView(title);
   String meta=category;long selected=CalendarData.date(selectedDay);if(selected>0)meta+=" · "+CalendarData.label(selected);TextView subtitle=text(meta,13,0xff61718a);subtitle.setPadding(0,dp(3),0,dp(8));root.addView(subtitle);
@@ -53,18 +55,19 @@ public class VoiceInputActivity extends Activity {
   input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
   input.setMinLines(2);input.setMaxLines(5);input.setGravity(Gravity.TOP|Gravity.START);
   root.addView(input,new LinearLayout.LayoutParams(-1,-2));input.setText(draft);input.setSelection(input.length());
-  status=text(draft.isEmpty()?"Нажми микрофон на клавиатуре и говори. Текст появится прямо здесь.":"Черновик восстановлен. Проверь текст и сохрани.",14,0xff53657d);status.setPadding(0,dp(7),0,dp(8));root.addView(status);
+  status=text(draft.isEmpty()?"Надиктуй задачу или введи текст.":"Черновик восстановлен. Проверь текст и сохрани.",14,0xff53657d);status.setPadding(0,dp(7),0,dp(8));root.addView(status);
+  Button system=button("🎙  Диктовка");system.setTextColor(Color.WHITE);system.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff274f9d));system.setOnClickListener(v->launchSystem());root.addView(system,new LinearLayout.LayoutParams(-1,dp(48)));
   LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);root.addView(row);
-  voice=button("🎙 Микрофон");voice.setOnClickListener(v->{if(recording)stopListening();else startWithPermission();});row.addView(voice,new LinearLayout.LayoutParams(0,-2,1));
+  voice=button("Встроенный микрофон");voice.setOnClickListener(v->{if(recording)stopListening();else startWithPermission();});row.addView(voice,new LinearLayout.LayoutParams(0,-2,1));
   Button keyboard=button("Клавиатура");keyboard.setOnClickListener(v->{stopCapture();showKeyboard();message("Используй микрофон на клавиатуре.");});row.addView(keyboard,new LinearLayout.LayoutParams(0,-2,1));
   save=button("Сохранить задачу");save.setTextColor(Color.WHITE);save.setBackgroundTintList(android.content.res.ColorStateList.valueOf(BLUE));save.setOnClickListener(v->saveTask());root.addView(save,new LinearLayout.LayoutParams(-1,dp(54)));
   Button close=button("Закрыть");close.setOnClickListener(v->{persistDraft();finish();});root.addView(close,new LinearLayout.LayoutParams(-1,-2));
   Button clear=button("Очистить черновик");clear.setTextSize(13);clear.setOnClickListener(v->{stopCapture();input.setText("");message("Черновик очищен.");});root.addView(clear,new LinearLayout.LayoutParams(-1,-2));
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.addView(root);setContentView(scroll);
   getWindow().setLayout(Math.min(getResources().getDisplayMetrics().widthPixels-dp(24),dp(450)),WindowManager.LayoutParams.WRAP_CONTENT);
-  getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+  getWindow().setSoftInputMode((auto||waitingSystem?WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN:WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
   input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int st,int before,int count){if(!restoring)persistDraft();}public void afterTextChanged(Editable e){}});
-  input.requestFocus();input.postDelayed(()->{if(!isFinishing()&&!recording)showKeyboard();},200);
+  input.requestFocus();input.postDelayed(()->{if(!isFinishing()&&!recording&&!waitingSystem){if(auto)launchSystem();else showKeyboard();}},250);
  }
  private void showKeyboard(){if(input==null)return;input.requestFocus();getSystemService(InputMethodManager.class).showSoftInput(input,InputMethodManager.SHOW_IMPLICIT);}
  private void hideKeyboard(){if(input!=null)getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(),0);}
@@ -77,7 +80,7 @@ public class VoiceInputActivity extends Activity {
   Calendar c=CalendarData.day(date);c.set(Calendar.HOUR_OF_DAY,9);if(c.getTimeInMillis()<=System.currentTimeMillis()){c=Calendar.getInstance();c.add(Calendar.HOUR_OF_DAY,1);c.set(Calendar.MINUTE,0);c.set(Calendar.SECOND,0);if(!selectedDay.equals(CalendarData.key(c.getTimeInMillis())))return 0;}return c.getTimeInMillis();}
  private void saveTask(){
   if(saved)return;stopCapture();String content=input.getText().toString().trim();if(content.isEmpty()){input.setError("Нужен текст задачи");return;}
-  ArrayList<TaskStore.Task> tasks=VoiceParser.parse(content,category);if(tasks.isEmpty()){input.setError("Не удалось выделить задачу");return;}
+  ArrayList<TaskStore.Task> tasks;try{tasks=VoiceParser.parse(content,category);}catch(RuntimeException|LinkageError e){trace("разбор недоступен, сохраняю исходный текст");tasks=new ArrayList<>();TaskStore.Task literal=new TaskStore.Task();literal.text=content;literal.category=category;tasks.add(literal);}if(tasks.isEmpty()){input.setError("Не удалось выделить задачу");return;}
   long due=defaultDue();for(TaskStore.Task t:tasks)if(t.due==0&&due>0)t.due=due;
   save.setEnabled(false);message("Сохраняю задачу…");
   try{
@@ -99,6 +102,29 @@ public class VoiceInputActivity extends Activity {
   boolean granted=results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED;
   if(code==MIC){if(granted)startCapture();else{message("Нет разрешения на встроенный микрофон. Можно диктовать через клавиатуру.");showKeyboard();}}
   else if(code==NOTIFY){if(granted)ReminderReceiver.reschedule(this);else Toast.makeText(this,"Для напоминаний разреши уведомления",Toast.LENGTH_SHORT).show();finish();}
+ }
+ private void launchSystem(){
+  if(waitingSystem)return;
+  stopCapture();beforeSystem=input.getText().toString().trim();commitDraft();hideKeyboard();
+  waitingSystem=true;trace("запуск обычной диктовки");message("Ожидаю распознанный текст…");
+  try{startActivityForResult(speechIntent().putExtra(RecognizerIntent.EXTRA_PROMPT,"Скажи, что нужно сделать"),SYSTEM);}
+  catch(Exception e){waitingSystem=false;trace("системная диктовка недоступна");message("Системная диктовка недоступна. Используй микрофон клавиатуры или встроенный.");showKeyboard();}
+ }
+ private String systemResult(Intent data){
+  if(data==null||data.getExtras()==null)return "";Bundle b=data.getExtras();
+  for(String key:new String[]{RecognizerIntent.EXTRA_RESULTS,SpeechRecognizer.RESULTS_RECOGNITION,Intent.EXTRA_TEXT}){
+   try{Object val=b.get(key);if(val instanceof CharSequence&&!val.toString().trim().isEmpty())return val.toString().trim();
+    if(val instanceof List)for(Object x:(List<?>)val)if(x instanceof CharSequence&&!x.toString().trim().isEmpty())return x.toString().trim();
+    if(val instanceof CharSequence[])for(CharSequence x:(CharSequence[])val)if(x!=null&&!x.toString().trim().isEmpty())return x.toString().trim();
+   }catch(Exception ignored){}
+  }return "";
+ }
+ @Override protected void onActivityResult(int request,int result,Intent data){
+  super.onActivityResult(request,result,data);
+  if(request!=SYSTEM)return;waitingSystem=false;String recognized=systemResult(data);
+  if(!recognized.isEmpty()){
+   beforeVoice=beforeSystem;insertSpeech(recognized);trace("системная диктовка передала текст");message("Текст получен. Нажми «Сохранить задачу».");
+  }else{trace("системная диктовка без текста, код "+result);message("Диктовка не передала текст. Черновик сохранён; можно использовать клавиатуру.");showKeyboard();}
  }
  private Intent speechIntent(){return new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU").putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true).putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,3);}
  private void startCapture(){
@@ -122,8 +148,8 @@ public class VoiceInputActivity extends Activity {
  private void insertSpeech(String s){String combined=beforeVoice.isEmpty()?s:beforeVoice+"\n"+s;input.setText(combined);input.setSelection(input.length());commitDraft();}
  private void scheduleTimeout(long ms){if(timeout!=null)handler.removeCallbacks(timeout);timeout=()->{trace("время ожидания истекло");boolean partial=!lastPartial.isEmpty();stopCapture();message(partial?"Текст получен частично. Проверь и сохрани.":"Нет ответа от службы. Используй микрофон клавиатуры.");if(!partial)showKeyboard();};handler.postDelayed(timeout,ms);}
  private void stopListening(){if(recognizer==null)return;try{voice.setEnabled(false);message("Распознаю…");recognizer.stopListening();scheduleTimeout(12000);}catch(Exception e){stopCapture();message("Запись остановлена. Проверь текст.");}}
- private void stopCapture(){if(timeout!=null){handler.removeCallbacks(timeout);timeout=null;}SpeechRecognizer old=recognizer;recognizer=null;recording=false;if(old!=null){try{old.cancel();}catch(Exception ignored){}try{old.destroy();}catch(Exception ignored){}}if(voice!=null){voice.setText("🎙 Микрофон");voice.setEnabled(true);}}
- @Override protected void onSaveInstanceState(Bundle b){if(input!=null)b.putString("draft",input.getText().toString());b.putString("category",category);b.putString("day",selectedDay);super.onSaveInstanceState(b);}
+ private void stopCapture(){if(timeout!=null){handler.removeCallbacks(timeout);timeout=null;}SpeechRecognizer old=recognizer;recognizer=null;recording=false;if(old!=null){try{old.cancel();}catch(Exception ignored){}try{old.destroy();}catch(Exception ignored){}}if(voice!=null){voice.setText("Встроенный микрофон");voice.setEnabled(true);}}
+ @Override protected void onSaveInstanceState(Bundle b){if(input!=null)b.putString("draft",input.getText().toString());b.putString("category",category);b.putString("day",selectedDay);b.putBoolean("waitingSystem",waitingSystem);b.putString("beforeSystem",beforeSystem);super.onSaveInstanceState(b);}
  @Override protected void onPause(){commitDraft();super.onPause();}
  @Override protected void onStop(){stopCapture();super.onStop();}
  @Override protected void onDestroy(){stopCapture();super.onDestroy();}

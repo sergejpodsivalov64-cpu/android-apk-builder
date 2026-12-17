@@ -32,12 +32,13 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
   Bundle results=new Bundle();
   try{
    Context c=getTargetContext();SharedPreferences p=c.getSharedPreferences("tasks",Context.MODE_PRIVATE);p.edit().clear().commit();
+   stage("android voice parser");require(VoiceParser.parse("Через 15 минут проверить камеры",TaskStore.WORK).get(0).due>System.currentTimeMillis(),"relative command");require(VoiceParser.parse("Купить ключи. Следующая задача позвонить Саше",TaskStore.WORK).size()==2,"multiple tasks");
    stage("manual launch");Activity a=launch();stage("manual editor launched");ui(()->{
     EditText e=findEdit(a.getWindow().getDecorView());require(e!=null,"editor");
     e.setText("Проверить камеры");Button b=findSave(a.getWindow().getDecorView());require(b!=null,"save button");b.performClick();
    });waitForIdleSync();require(p.getString("items","").contains("Проверить камеры"),"manual task persisted");
    stage("manual task stored; voice launch");Activity v=launch();stage("voice editor launched");ui(()->{
-    try{Method m=VoiceInputActivity.class.getDeclaredMethod("insertSpeech",String.class);m.setAccessible(true);m.invoke(v,"Позвонить Саше");}
+    try{Method m=VoiceInputActivity.class.getDeclaredMethod("onActivityResult",int.class,int.class,Intent.class);m.setAccessible(true);Intent data=new Intent().putStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS,new java.util.ArrayList<>(java.util.Arrays.asList("Позвонить Саше")));m.invoke(v,VoiceInputActivity.SYSTEM,Activity.RESULT_OK,data);}
     catch(Exception e){throw new AssertionError("insert recognized text",e);}
     EditText e=findEdit(v.getWindow().getDecorView());require(e.getText().toString().contains("Позвонить Саше"),"recognized text displayed");
     findSave(v.getWindow().getDecorView()).performClick();

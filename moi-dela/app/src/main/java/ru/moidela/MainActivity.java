@@ -218,7 +218,7 @@ public class MainActivity extends Activity {
   }).show();
  }
  private void showVoice(){
-  Intent i=new Intent(this,VoiceInputActivity.class).putExtra("category",defaultCategory()).putExtra("selectedDay",selectedDay);
+  Intent i=new Intent(this,VoiceInputActivity.class).putExtra("category",defaultCategory()).putExtra("selectedDay",selectedDay).putExtra("autoDictate",true);
   if(quickMode()){i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);finish();}else startActivity(i);
  }
  @Override public void onRequestPermissionsResult(int code,String[] p,int[] result){
