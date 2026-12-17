@@ -1,8 +1,37 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:orientation="vertical" android:padding="16dp" android:background="#182338" android:layout_width="match_parent" android:layout_height="match_parent">
-<LinearLayout android:orientation="horizontal" android:gravity="center_vertical" android:layout_width="match_parent" android:layout_height="wrap_content">
-<TextView android:id="@+id/title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Мои дела" android:textStyle="bold" android:textSize="20sp" android:textColor="#FFFFFF"/>
-<TextView android:id="@+id/count" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0 дел" android:textSize="13sp" android:textColor="#B9C7DE"/>
-</LinearLayout>
-<TextView android:id="@+id/tasks" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:paddingTop="10dp" android:textSize="16sp" android:lineSpacingExtra="6dp" android:textColor="#FFFFFF" android:text="Задач пока нет"/>
-<TextView android:id="@+id/mic" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:padding="10dp" android:background="#3767DB" android:text="🎙  Добавить голосом" android:textStyle="bold" android:textSize="16sp" android:textColor="#FFFFFF"/>
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+ android:id="@+id/widget_root" android:orientation="vertical" android:padding="12dp"
+ android:background="@drawable/widget_bg_0_3" android:layout_width="match_parent" android:layout_height="match_parent">
+ <LinearLayout android:orientation="horizontal" android:gravity="center_vertical" android:layout_width="match_parent" android:layout_height="wrap_content">
+  <TextView android:id="@+id/title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Мои дела" android:textSize="20sp" android:textStyle="bold" android:textColor="#FFFFFF"/>
+  <TextView android:id="@+id/count" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0 дел" android:textSize="13sp" android:textColor="#BBCBE2"/>
+ </LinearLayout>
+ <LinearLayout android:orientation="vertical" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:paddingTop="4dp">
+  <TextView android:id="@+id/empty" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingTop="8dp" android:text="Нет активных задач" android:textSize="15sp" android:textColor="#BBCBE2"/>
+
+  <LinearLayout android:id="@+id/row0" android:orientation="horizontal" android:gravity="center_vertical" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone">
+   <TextView android:id="@+id/check0" android:layout_width="42dp" android:layout_height="44dp" android:gravity="center" android:text="□" android:textColor="#BBCBE2" android:textSize="25sp" android:contentDescription="Отметить выполненным"/>
+   <TextView android:id="@+id/task0" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:paddingTop="4dp" android:paddingBottom="4dp" android:maxLines="2" android:ellipsize="end" android:textSize="16sp" android:textColor="#FFFFFF"/>
+  </LinearLayout>
+  <LinearLayout android:id="@+id/row1" android:orientation="horizontal" android:gravity="center_vertical" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone">
+   <TextView android:id="@+id/check1" android:layout_width="42dp" android:layout_height="44dp" android:gravity="center" android:text="□" android:textColor="#BBCBE2" android:textSize="25sp" android:contentDescription="Отметить выполненным"/>
+   <TextView android:id="@+id/task1" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:paddingTop="4dp" android:paddingBottom="4dp" android:maxLines="2" android:ellipsize="end" android:textSize="16sp" android:textColor="#FFFFFF"/>
+  </LinearLayout>
+  <LinearLayout android:id="@+id/row2" android:orientation="horizontal" android:gravity="center_vertical" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone">
+   <TextView android:id="@+id/check2" android:layout_width="42dp" android:layout_height="44dp" android:gravity="center" android:text="□" android:textColor="#BBCBE2" android:textSize="25sp" android:contentDescription="Отметить выполненным"/>
+   <TextView android:id="@+id/task2" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:paddingTop="4dp" android:paddingBottom="4dp" android:maxLines="2" android:ellipsize="end" android:textSize="16sp" android:textColor="#FFFFFF"/>
+  </LinearLayout>
+  <LinearLayout android:id="@+id/row3" android:orientation="horizontal" android:gravity="center_vertical" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone">
+   <TextView android:id="@+id/check3" android:layout_width="42dp" android:layout_height="44dp" android:gravity="center" android:text="□" android:textColor="#BBCBE2" android:textSize="25sp" android:contentDescription="Отметить выполненным"/>
+   <TextView android:id="@+id/task3" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:paddingTop="4dp" android:paddingBottom="4dp" android:maxLines="2" android:ellipsize="end" android:textSize="16sp" android:textColor="#FFFFFF"/>
+  </LinearLayout>
+  <LinearLayout android:id="@+id/row4" android:orientation="horizontal" android:gravity="center_vertical" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone">
+   <TextView android:id="@+id/check4" android:layout_width="42dp" android:layout_height="44dp" android:gravity="center" android:text="□" android:textColor="#BBCBE2" android:textSize="25sp" android:contentDescription="Отметить выполненным"/>
+   <TextView android:id="@+id/task4" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:paddingTop="4dp" android:paddingBottom="4dp" android:maxLines="2" android:ellipsize="end" android:textSize="16sp" android:textColor="#FFFFFF"/>
+  </LinearLayout>
+ </LinearLayout>
+ <LinearLayout android:orientation="horizontal" android:gravity="center_vertical" android:layout_width="match_parent" android:layout_height="wrap_content">
+  <TextView android:id="@+id/mic" android:layout_width="0dp" android:layout_weight="1" android:layout_height="42dp" android:gravity="center" android:textColor="#FFFFFF" android:background="@drawable/widget_button" android:textStyle="bold" android:textSize="15sp" android:text="🎙  Надиктовать"/>
+  <TextView android:id="@+id/add" android:layout_width="46dp" android:layout_height="42dp" android:layout_marginLeft="8dp" android:gravity="center" android:textColor="#FFFFFF" android:background="@drawable/widget_button" android:textSize="25sp" android:text="+" android:contentDescription="Добавить задачу"/>
+ </LinearLayout>
 </LinearLayout>

@@ -1,0 +1,99 @@
+package ru.moidela;
+
+import android.content.*;
+import android.appwidget.*;
+import org.json.*;
+import java.util.*;
+
+final class TaskStore {
+ static final String WORK="Работа", PERSONAL="Личное";
+ static class Task {
+  String id=UUID.randomUUID().toString(), text="", category=WORK;
+  int priority=0;
+  long created=System.currentTimeMillis(), due=0, doneAt=0;
+  boolean done=false, notified=false;
+  static Task from(JSONObject o) {
+   Task t=new Task();
+   t.id=o.optString("id",t.id);
+   if(t.id.trim().isEmpty())t.id=UUID.randomUUID().toString();
+   t.text=o.optString("text","").trim();
+   t.category=PERSONAL.equals(o.optString("category"))?PERSONAL:WORK;
+   t.priority=Math.max(0,Math.min(2,o.optInt("priority",0)));
+   t.created=o.optLong("created",t.created); t.due=Math.max(0,o.optLong("due",0));
+   t.done=o.optBoolean("done");t.doneAt=o.optLong("doneAt",0);t.notified=o.optBoolean("notified");
+   return t;
+  }
+  JSONObject json() { JSONObject o=new JSONObject();try{
+   o.put("id",id).put("text",text).put("category",category).put("priority",priority)
+    .put("created",created).put("due",due).put("done",done).put("doneAt",doneAt).put("notified",notified);
+  }catch(JSONException ignored){}return o;}
+ }
+ static SharedPreferences prefs(Context c){return c.getSharedPreferences("tasks",Context.MODE_PRIVATE);}
+ static synchronized ArrayList<Task> load(Context c){
+  ArrayList<Task> out=new ArrayList<>();boolean migrate=false;HashSet<String> ids=new HashSet<>();
+  try{JSONArray a=new JSONArray(prefs(c).getString("items","[]"));for(int i=0;i<a.length();i++){
+   JSONObject o=a.optJSONObject(i);if(o==null)continue;Task t=Task.from(o);if(t.text.isEmpty())continue;
+   if(!o.has("id"))migrate=true;
+   if(!ids.add(t.id)){t.id=UUID.randomUUID().toString();ids.add(t.id);migrate=true;}
+   out.add(t);
+  }}catch(JSONException ignored){}
+  if(migrate)write(c,out);return out;
+ }
+ static JSONArray json(List<Task> tasks){JSONArray a=new JSONArray();for(Task t:tasks)a.put(t.json());return a;}
+ private static void write(Context c,List<Task> tasks){prefs(c).edit().putString("items",json(tasks).toString()).apply();}
+ static synchronized Task get(Context c,String id){if(id==null)return null;for(Task t:load(c))if(id.equals(t.id))return t;return null;}
+ static synchronized void put(Context c,Task t){upsert(c,Collections.singletonList(t));}
+ static synchronized void upsert(Context c,List<Task> added){
+  ArrayList<Task> a=load(c);for(Task t:added){
+   boolean found=false;for(int i=0;i<a.size();i++)if(a.get(i).id.equals(t.id)){
+    Task old=a.get(i);if(old.due!=t.due)t.notified=false;
+    a.set(i,t);found=true;break;
+   }if(!found)a.add(t);
+  }
+  write(c,a);for(Task t:added)ReminderReceiver.schedule(c,t);refresh(c);
+ }
+ static synchronized void complete(Context c,String id,boolean done){
+  Task t=get(c,id);if(t==null)return;t.done=done;t.doneAt=done?System.currentTimeMillis():0;
+  if(!done&&t.due>System.currentTimeMillis())t.notified=false;
+  put(c,t);
+ }
+ static synchronized void delete(Context c,String id){
+  ArrayList<Task> a=load(c);a.removeIf(t->id.equals(t.id));write(c,a);ReminderReceiver.cancel(c,id);refresh(c);
+ }
+ static synchronized void delivered(Context c,String id){Task t=get(c,id);if(t==null)return;t.notified=true;ArrayList<Task>a=load(c);for(int i=0;i<a.size();i++)if(a.get(i).id.equals(id)){a.set(i,t);break;}write(c,a);}
+ static void refresh(Context c){AppWidgetManager m=AppWidgetManager.getInstance(c);new TaskWidget().onUpdate(c,m,m.getAppWidgetIds(new ComponentName(c,TaskWidget.class)));}
+ static ArrayList<Task> visible(Context c,boolean archive,String category){
+  ArrayList<Task> out=new ArrayList<>();for(Task t:load(c))if(t.done==archive&&("Все".equals(category)||category.equals(t.category)))out.add(t);
+  out.sort((a,b)->{
+   if(archive)return Long.compare(b.doneAt,a.doneAt);
+   int p=Integer.compare(b.priority,a.priority);if(p!=0)return p;
+   long da=a.due==0?Long.MAX_VALUE:a.due,db=b.due==0?Long.MAX_VALUE:b.due;
+   p=Long.compare(da,db);return p!=0?p:Long.compare(b.created,a.created);
+  });return out;
+ }
+ static JSONObject backup(Context c)throws JSONException {
+  JSONObject s=new JSONObject();SharedPreferences p=prefs(c);
+  s.put("dark",p.getBoolean("dark",false));s.put("size",p.getInt("size",18));
+  s.put("widgetColor",p.getInt("widgetColor",0));s.put("opacity",p.getInt("opacity",3));
+  s.put("rows",p.getInt("rows",5));s.put("widgetCategory",p.getString("widgetCategory","Все"));
+  s.put("defaultCategory",p.getString("defaultCategory",WORK));
+  return new JSONObject().put("format","moi-dela-backup").put("version",1).put("tasks",json(load(c))).put("settings",s);
+ }
+ static synchronized int restore(Context c,JSONObject data)throws JSONException {
+  if(!"moi-dela-backup".equals(data.optString("format")))throw new JSONException("Неизвестный формат");
+  JSONArray arr=data.getJSONArray("tasks");if(arr.length()>10000)throw new JSONException("Слишком много задач");
+  ArrayList<Task> a=load(c);HashSet<String> ids=new HashSet<>();for(Task t:a)ids.add(t.id);
+  int count=0;for(int i=0;i<arr.length();i++){JSONObject o=arr.optJSONObject(i);if(o==null)throw new JSONException("Повреждённая задача");
+   Task t=Task.from(o);if(!t.text.isEmpty()&&ids.add(t.id)){if(t.due>0&&t.due<System.currentTimeMillis())t.notified=true;a.add(t);count++;}}
+  write(c,a);
+  JSONObject s=data.optJSONObject("settings");if(s!=null){
+   SharedPreferences.Editor e=prefs(c).edit();
+   e.putBoolean("dark",s.optBoolean("dark",false)).putInt("size",Math.max(14,Math.min(24,s.optInt("size",18))));
+   e.putInt("widgetColor",Math.max(0,Math.min(3,s.optInt("widgetColor",0)))).putInt("opacity",Math.max(0,Math.min(3,s.optInt("opacity",3))));
+   e.putInt("rows",Math.max(1,Math.min(5,s.optInt("rows",5))));
+   String cat=s.optString("widgetCategory","Все");e.putString("widgetCategory",WORK.equals(cat)||PERSONAL.equals(cat)?cat:"Все");
+   e.putString("defaultCategory",PERSONAL.equals(s.optString("defaultCategory"))?PERSONAL:WORK);e.apply();
+  }
+  ReminderReceiver.reschedule(c);refresh(c);return count;
+ }
+}
