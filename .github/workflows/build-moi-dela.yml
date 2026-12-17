@@ -52,4 +52,6 @@ jobs:
             adb install -r moi-dela/app/build/outputs/apk/debug/app-debug.apk
             adb install -r moi-dela/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am instrument -w ru.moidela.test/ru.moidela.VoiceSmokeInstrumentation | tee /tmp/moidela-smoke.txt
+            adb logcat -d -b crash
+            adb logcat -d -s MoiDelaSmoke AndroidRuntime
             grep -q VOICE_WIDGET_SMOKE_PASS /tmp/moidela-smoke.txt
