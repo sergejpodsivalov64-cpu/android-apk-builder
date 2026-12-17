@@ -1,0 +1,29 @@
+name: Build Moi Dela APK
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'moi-dela/**'
+      - '.github/workflows/build-moi-dela.yml'
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Build APK
+        working-directory: moi-dela
+        run: gradle --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MoiDela-APK
+          path: moi-dela/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
