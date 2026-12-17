@@ -26,15 +26,142 @@ public class MainActivity extends Activity {
  Switch hide=new Switch(this);hide.setText("Скрывать выполненные");hide.setChecked(prefs().getBoolean("hide",true));box.addView(hide);
  TextView label=text("Размер текста",17);box.addView(label);SeekBar seek=new SeekBar(this);seek.setMax(14);seek.setProgress(prefs().getInt("size",18)-14);box.addView(seek);
  new AlertDialog.Builder(this).setTitle("Настройки").setView(box).setPositiveButton("Сохранить",(d,w)->{prefs().edit().putBoolean("dark",dark.isChecked()).putBoolean("hide",hide.isChecked()).putInt("size",seek.getProgress()+14).apply();showMain();}).setNegativeButton("Отмена",null).show();}
- void showVoice(){if(!SpeechRecognizer.isRecognitionAvailable(this)){Toast.makeText(this,"На телефоне нет службы распознавания речи",Toast.LENGTH_LONG).show();return;}
- LinearLayout box=new LinearLayout(this);box.setPadding(30,20,30,20);box.setOrientation(1);TextView hint=text("Удерживай кнопку, говори и отпусти",17);box.addView(hint);Button press=button("🎙  ДЕРЖАТЬ ДЛЯ ЗАПИСИ");box.addView(press);
- final AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Новая задача голосом").setView(box).setNegativeButton("Отмена",(d,w)->stopSpeech()).create();
- press.setOnTouchListener((v,e)->{if(e.getAction()==MotionEvent.ACTION_DOWN){hint.setText("Слушаю...");startSpeech(hint,dialog);return true;}if(e.getAction()==MotionEvent.ACTION_UP||e.getAction()==MotionEvent.ACTION_CANCEL){hint.setText("Распознаю...");if(recognizer!=null&&listening){recognizer.stopListening();listening=false;}return true;}return false;});dialog.setOnDismissListener(d->stopSpeech());dialog.show();}
- void startSpeech(TextView hint,AlertDialog dialog){stopSpeech();recognizer=SpeechRecognizer.createSpeechRecognizer(this);recognizer.setRecognitionListener(new RecognitionListener(){
- public void onReadyForSpeech(Bundle p){}public void onBeginningOfSpeech(){}public void onRmsChanged(float r){}public void onBufferReceived(byte[] b){}public void onEndOfSpeech(){}public void onPartialResults(Bundle b){}public void onEvent(int t,Bundle b){}
- public void onError(int e){listening=false;hint.setText("Не удалось распознать. Попробуй ещё раз.");}
- public void onResults(Bundle b){listening=false;ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);if(a!=null&&!a.isEmpty()){add(a.get(0));dialog.dismiss();Toast.makeText(MainActivity.this,"Задача добавлена",Toast.LENGTH_SHORT).show();}else hint.setText("Не расслышал. Попробуй ещё раз.");}
- });Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU");i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,false);i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);try{recognizer.startListening(i);listening=true;}catch(Exception e){hint.setText("Ошибка запуска микрофона");}}
- void stopSpeech(){if(recognizer!=null){try{recognizer.cancel();recognizer.destroy();}catch(Exception ignored){}recognizer=null;}listening=false;}
- protected void onDestroy(){stopSpeech();super.onDestroy();}
+ private static final int MIC_PERMISSION=41, SYSTEM_VOICE=42;
+ private final Handler speechHandler=new Handler(Looper.getMainLooper());
+ private boolean holding=false, released=false;
+ private String pendingResult=null;
+ private AlertDialog voiceDialog;
+ private Runnable speechTimeout;
+
+ void showVoice(){
+  if(voiceDialog!=null && voiceDialog.isShowing())return;
+  if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+   requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},MIC_PERMISSION);return;
+  }
+  openVoiceDialog();
+ }
+ @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+  super.onRequestPermissionsResult(code,permissions,results);
+  if(code!=MIC_PERMISSION)return;
+  if(results.length>0&&results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)openVoiceDialog();
+  else new AlertDialog.Builder(this).setTitle("Нужен доступ к микрофону")
+   .setMessage("Разреши микрофон в настройках приложения или попробуй системную диктовку.")
+   .setPositiveButton("Настройки",(d,w)->startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName()))))
+   .setNeutralButton("Системная диктовка",(d,w)->systemVoice()).setNegativeButton("Отмена",null).show();
+ }
+ void openVoiceDialog(){
+  LinearLayout box=new LinearLayout(this);box.setPadding(30,20,30,20);box.setOrientation(1);
+  TextView hint=text("Нажми и держи кнопку. Скажи задачу и отпусти.",17);box.addView(hint);
+  Button press=button("🎙  ДЕРЖАТЬ ДЛЯ ЗАПИСИ");box.addView(press);
+  Button fallback=button("Обычная голосовая диктовка");box.addView(fallback);
+  final AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Новая задача голосом").setView(box).setNegativeButton("Отмена",null).create();
+  voiceDialog=dialog;
+  boolean available=SpeechRecognizer.isRecognitionAvailable(this);
+  press.setEnabled(available);
+  if(!available)hint.setText("Встроенная служба недоступна. Попробуй обычную диктовку.");
+  press.setOnTouchListener((v,e)->{
+   switch(e.getActionMasked()){
+    case MotionEvent.ACTION_DOWN:
+     if(recognizer==null&&!holding){holding=true;released=false;pendingResult=null;press.setPressed(true);startSpeech(hint,dialog,press);}
+     return true;
+    case MotionEvent.ACTION_UP:
+     press.setPressed(false);
+     if(holding){holding=false;released=true;
+      if(pendingResult!=null){saveVoice(pendingResult,dialog);}
+      else if(recognizer!=null&&listening){
+       hint.setText("Распознаю…");press.setEnabled(false);
+       try{recognizer.stopListening();scheduleTimeout(hint,press,12000);}catch(Exception err){speechFailed(hint,press,"Не удалось завершить запись.");}
+      }
+     }return true;
+    case MotionEvent.ACTION_CANCEL:
+     press.setPressed(false);stopSpeech();press.setEnabled(true);hint.setText("Запись отменена. Нажми и держи кнопку.");return true;
+    default:return true;
+   }
+  });
+  fallback.setOnClickListener(v->{dialog.dismiss();systemVoice();});
+  dialog.setOnDismissListener(d->{stopSpeech();if(voiceDialog==dialog)voiceDialog=null;});
+  dialog.show();
+ }
+ private Intent voiceIntent(){
+  Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU");
+  i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,3);
+  return i;
+ }
+ void startSpeech(TextView hint,AlertDialog dialog,Button press){
+  hint.setText("Включаю микрофон…");
+  try{
+   final SpeechRecognizer active=SpeechRecognizer.createSpeechRecognizer(this);recognizer=active;listening=true;
+   active.setRecognitionListener(new RecognitionListener(){
+    boolean current(){return recognizer==active&&dialog.isShowing();}
+    public void onReadyForSpeech(Bundle p){if(current()&&holding)hint.setText("Слушаю… Говори.");}
+    public void onBeginningOfSpeech(){}
+    public void onRmsChanged(float r){}
+    public void onBufferReceived(byte[] b){}
+    public void onEndOfSpeech(){if(current())hint.setText(holding?"Обрабатываю речь. Отпусти кнопку.":"Распознаю…");}
+    public void onPartialResults(Bundle b){if(current()&&holding){String s=firstResult(b);if(s!=null)hint.setText(s);}}
+    public void onEvent(int t,Bundle b){}
+    public void onError(int e){if(current())speechFailed(hint,press,speechError(e));}
+    public void onResults(Bundle b){
+     if(!current())return;
+     String result=firstResult(b);
+     if(result==null){speechFailed(hint,press,"Не расслышал. Попробуй ещё раз.");return;}
+     clearRecognizer();
+     if(released){saveVoice(result,dialog);}
+     else if(holding){pendingResult=result;hint.setText(result+"\nОтпусти кнопку, чтобы сохранить.");}
+    }
+   });
+   Intent i=voiceIntent();i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true);
+   active.startListening(i);scheduleTimeout(hint,press,60000);
+  }catch(Exception e){speechFailed(hint,press,"Не удалось включить микрофон. Попробуй обычную диктовку.");}
+ }
+ private String firstResult(Bundle b){
+  if(b==null)return null;ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+  if(a!=null)for(String s:a){if(s!=null&&!s.trim().isEmpty())return s.trim();}return null;
+ }
+ private void scheduleTimeout(TextView hint,Button press,long ms){
+  if(speechTimeout!=null)speechHandler.removeCallbacks(speechTimeout);
+  speechTimeout=()->speechFailed(hint,press,"Ответ от службы не получен. Попробуй обычную диктовку.");
+  speechHandler.postDelayed(speechTimeout,ms);
+ }
+ private void speechFailed(TextView hint,Button press,String message){
+  stopSpeech();press.setPressed(false);press.setEnabled(true);hint.setText(message);
+ }
+ private String speechError(int e){
+  switch(e){
+   case 1:case 2:return "Ошибка сети. Проверь интернет или попробуй обычную диктовку.";
+   case 3:return "Ошибка микрофона. Проверь, не занят ли он.";
+   case 4:return "Служба распознавания не ответила. Попробуй обычную диктовку.";
+   case 5:return "Служба прервала запись. Попробуй ещё раз.";
+   case 6:case 7:return "Речь не распознана. Дождись надписи «Слушаю» и говори.";
+   case 8:return "Служба занята. Попробуй ещё раз.";
+   case 9:return "Нет доступа к микрофону. Проверь разрешения телефона.";
+   case 12:case 13:return "Русский язык недоступен. Попробуй обычную диктовку.";
+   default:return "Ошибка распознавания ("+e+"). Попробуй обычную диктовку.";
+  }
+ }
+ private void saveVoice(String s,AlertDialog dialog){
+  stopSpeech();add(s);dialog.dismiss();Toast.makeText(this,"Задача добавлена",Toast.LENGTH_SHORT).show();
+ }
+ private void systemVoice(){
+  try{Intent i=voiceIntent();i.putExtra(RecognizerIntent.EXTRA_PROMPT,"Скажи, что нужно сделать");startActivityForResult(i,SYSTEM_VOICE);}
+  catch(ActivityNotFoundException e){Toast.makeText(this,"Нет системной службы диктовки. Можно использовать микрофон клавиатуры.",Toast.LENGTH_LONG).show();}
+  catch(Exception e){Toast.makeText(this,"Не удалось запустить диктовку.",Toast.LENGTH_LONG).show();}
+ }
+ @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
+  super.onActivityResult(requestCode,resultCode,data);
+  if(requestCode==SYSTEM_VOICE&&resultCode==RESULT_OK&&data!=null){
+   ArrayList<String> a=data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+   if(a!=null&&!a.isEmpty()&&a.get(0)!=null&&!a.get(0).trim().isEmpty()){add(a.get(0));Toast.makeText(this,"Задача добавлена",Toast.LENGTH_SHORT).show();}
+  }
+ }
+ private void clearRecognizer(){
+  if(speechTimeout!=null){speechHandler.removeCallbacks(speechTimeout);speechTimeout=null;}
+  SpeechRecognizer old=recognizer;recognizer=null;listening=false;
+  if(old!=null){try{old.cancel();}catch(Exception ignored){}try{old.destroy();}catch(Exception ignored){}}
+ }
+ void stopSpeech(){holding=false;released=false;pendingResult=null;clearRecognizer();}
+ @Override protected void onStop(){if(voiceDialog!=null)voiceDialog.dismiss();stopSpeech();super.onStop();}
+ @Override protected void onDestroy(){stopSpeech();super.onDestroy();}
 }
