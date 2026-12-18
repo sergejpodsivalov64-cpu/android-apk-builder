@@ -49,7 +49,7 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 300
           script: |
-            adb install -r moi-dela/app/build/outputs/apk/debug/app-debug.apk
+            adb install -r -g moi-dela/app/build/outputs/apk/debug/app-debug.apk
             adb install -r moi-dela/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am instrument -w ru.moidela.test/ru.moidela.VoiceSmokeInstrumentation | tee /tmp/moidela-smoke.txt
             adb logcat -d -b crash

@@ -19,7 +19,7 @@ import java.util.*;
 public class VoiceInputActivity extends Activity {
  static final int MIC=61,NOTIFY=62,SYSTEM=63;
  private EditText input;
- private TextView status;
+ private TextView status,reminderPreview;
  private Button voice,save;
  private SpeechRecognizer recognizer;
  private final Handler handler=new Handler(Looper.getMainLooper());
@@ -27,8 +27,6 @@ public class VoiceInputActivity extends Activity {
  private boolean recording=false,permissionPending=false,saved=false,restoring=false,waitingSystem=false;
  private String beforeSystem="";
  private String selectedDay="", category=TaskStore.WORK, beforeVoice="", lastPartial="";
- private long dueOverride=0;
- private int priorityOverride=-1;
  private Runnable timeout;
  private String diagnostic="";
  static final String DRAFT="voice_draft",DRAFT_CAT="voice_draft_category",DRAFT_DAY="voice_draft_day";
@@ -56,6 +54,8 @@ public class VoiceInputActivity extends Activity {
   input.setMinLines(2);input.setMaxLines(5);input.setGravity(Gravity.TOP|Gravity.START);
   root.addView(input,new LinearLayout.LayoutParams(-1,-2));input.setText(draft);input.setSelection(input.length());
   status=text(draft.isEmpty()?"Надиктуй задачу или введи текст.":"Черновик восстановлен. Проверь текст и сохрани.",14,0xff53657d);status.setPadding(0,dp(7),0,dp(8));root.addView(status);
+  reminderPreview=text("",15,FG);reminderPreview.setBackground(rounded(0xffedf3ff,12));reminderPreview.setPadding(dp(13),dp(10),dp(13),dp(10));
+  LinearLayout.LayoutParams previewParams=new LinearLayout.LayoutParams(-1,-2);previewParams.setMargins(0,0,0,dp(9));root.addView(reminderPreview,previewParams);
   Button system=button("🎙  Диктовка");system.setTextColor(Color.WHITE);system.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff274f9d));system.setOnClickListener(v->launchSystem());root.addView(system,new LinearLayout.LayoutParams(-1,dp(48)));
   LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);root.addView(row);
   voice=button("Встроенный микрофон");voice.setOnClickListener(v->{if(recording)stopListening();else startWithPermission();});row.addView(voice,new LinearLayout.LayoutParams(0,-2,1));
@@ -66,8 +66,8 @@ public class VoiceInputActivity extends Activity {
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.addView(root);setContentView(scroll);
   getWindow().setLayout(Math.min(getResources().getDisplayMetrics().widthPixels-dp(24),dp(450)),WindowManager.LayoutParams.WRAP_CONTENT);
   getWindow().setSoftInputMode((auto||waitingSystem?WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN:WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-  input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int st,int before,int count){if(!restoring)persistDraft();}public void afterTextChanged(Editable e){}});
-  input.requestFocus();input.postDelayed(()->{if(!isFinishing()&&!recording&&!waitingSystem){if(auto)launchSystem();else showKeyboard();}},250);
+  input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int st,int before,int count){if(!restoring)persistDraft();updatePreview();}public void afterTextChanged(Editable e){}});
+  updatePreview();input.requestFocus();input.postDelayed(()->{if(!isFinishing()&&!recording&&!waitingSystem){if(auto)launchSystem();else showKeyboard();}},250);
  }
  private void showKeyboard(){if(input==null)return;input.requestFocus();getSystemService(InputMethodManager.class).showSoftInput(input,InputMethodManager.SHOW_IMPLICIT);}
  private void hideKeyboard(){if(input!=null)getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(),0);}
@@ -78,10 +78,34 @@ public class VoiceInputActivity extends Activity {
  private void trace(String event){diagnostic=event;prefs().edit().putString("lastVoiceDiagnostic",event).apply();}
  private long defaultDue(){long date=CalendarData.date(selectedDay);if(date==0||date<CalendarData.day(System.currentTimeMillis()).getTimeInMillis())return 0;
   Calendar c=CalendarData.day(date);c.set(Calendar.HOUR_OF_DAY,9);if(c.getTimeInMillis()<=System.currentTimeMillis()){c=Calendar.getInstance();c.add(Calendar.HOUR_OF_DAY,1);c.set(Calendar.MINUTE,0);c.set(Calendar.SECOND,0);if(!selectedDay.equals(CalendarData.key(c.getTimeInMillis())))return 0;}return c.getTimeInMillis();}
+ private ArrayList<TaskStore.Task> parsedTasks(String content){
+  ArrayList<TaskStore.Task> tasks;
+  try{tasks=VoiceParser.parse(content,category);}
+  catch(RuntimeException|LinkageError e){tasks=new ArrayList<>();TaskStore.Task literal=new TaskStore.Task();literal.text=content;literal.category=category;tasks.add(literal);}
+  long due=defaultDue();for(TaskStore.Task t:tasks)if(t.due==0&&due>0)t.due=due;
+  return tasks;
+ }
+ private void updatePreview(){
+  if(reminderPreview==null||input==null)return;
+  String content=input.getText().toString().trim();if(content.isEmpty()){reminderPreview.setVisibility(View.GONE);return;}
+  reminderPreview.setVisibility(View.VISIBLE);
+  ArrayList<TaskStore.Task> tasks=parsedTasks(content);StringBuilder details=new StringBuilder();boolean warning=false;
+  java.text.SimpleDateFormat dateFormat=new java.text.SimpleDateFormat("EEEE, dd.MM.yyyy 'в' HH:mm",new Locale("ru","RU"));
+  for(int j=0;j<Math.min(3,tasks.size());j++){
+   TaskStore.Task t=tasks.get(j);if(j>0)details.append("\n\n");
+   details.append("Задача: ").append(t.text);
+   if(t.due>0){details.append("\nНапоминание: ").append(dateFormat.format(new Date(t.due)));if(t.due<=System.currentTimeMillis()){details.append(" (время прошло)");warning=true;}}
+   else if(content.toLowerCase(Locale.ROOT).contains("напомни")){details.append("\nДата не распознана — уточни число и время.");warning=true;}
+   else details.append("\nБез напоминания");
+  }
+  if(tasks.size()>3)details.append("\nИ ещё задач: ").append(tasks.size()-3);
+  if(tasks.isEmpty()){details.append("Не удалось выделить задачу. Уточни текст.");warning=true;}
+  reminderPreview.setText(details.toString());reminderPreview.setTextColor(warning?0xff8a4c13:FG);
+  reminderPreview.setBackground(rounded(warning?0xfffff3df:0xffedf3ff,12));
+ }
  private void saveTask(){
   if(saved)return;stopCapture();String content=input.getText().toString().trim();if(content.isEmpty()){input.setError("Нужен текст задачи");return;}
-  ArrayList<TaskStore.Task> tasks;try{tasks=VoiceParser.parse(content,category);}catch(RuntimeException|LinkageError e){trace("разбор недоступен, сохраняю исходный текст");tasks=new ArrayList<>();TaskStore.Task literal=new TaskStore.Task();literal.text=content;literal.category=category;tasks.add(literal);}if(tasks.isEmpty()){input.setError("Не удалось выделить задачу");return;}
-  long due=defaultDue();for(TaskStore.Task t:tasks)if(t.due==0&&due>0)t.due=due;
+  ArrayList<TaskStore.Task> tasks=parsedTasks(content);if(tasks.isEmpty()){input.setError("Не удалось выделить задачу");return;}
   save.setEnabled(false);message("Сохраняю задачу…");
   try{
    TaskStore.upsert(this,tasks);

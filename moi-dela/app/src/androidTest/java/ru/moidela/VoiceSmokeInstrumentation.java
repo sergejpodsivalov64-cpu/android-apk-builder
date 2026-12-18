@@ -22,6 +22,18 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
   if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int j=0;j<g.getChildCount();j++){Button found=findSave(g.getChildAt(j));if(found!=null)return found;}}
   return null;
  }
+ private boolean containsText(View v,String value){
+  if(v instanceof TextView&&((TextView)v).getText().toString().contains(value))return true;
+  if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int j=0;j<g.getChildCount();j++)if(containsText(g.getChildAt(j),value))return true;}
+  return false;
+ }
+ private static void dateTest(long now,String command,String title,int y,int m,int d,int h,int min){
+  java.util.ArrayList<TaskStore.Task> tasks=VoiceParser.parseAt(command,TaskStore.WORK,now);
+  require(tasks.size()==1,"single parsed task "+command);TaskStore.Task task=tasks.get(0);
+  java.util.Calendar cal=java.util.Calendar.getInstance();cal.clear();cal.set(y,m-1,d,h,min,0);
+  require(task.text.equals(title),"parsed text "+task.text+" / "+command);
+  require(task.due==cal.getTimeInMillis(),"parsed date "+new java.util.Date(task.due)+" / "+command);
+ }
  private void stage(String name){android.util.Log.i("MoiDelaSmoke",name);}
  private void ui(Runnable r){java.util.concurrent.atomic.AtomicReference<Throwable> error=new java.util.concurrent.atomic.AtomicReference<>();runOnMainSync(()->{try{r.run();}catch(Throwable e){error.set(e);}});if(error.get()!=null)throw new AssertionError("UI action",error.get());}
  private Activity launch(){
@@ -33,16 +45,33 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
   try{
    Context c=getTargetContext();SharedPreferences p=c.getSharedPreferences("tasks",Context.MODE_PRIVATE);p.edit().clear().commit();
    stage("android voice parser");require(VoiceParser.parse("Через 15 минут проверить камеры",TaskStore.WORK).get(0).due>System.currentTimeMillis(),"relative command");require(VoiceParser.parse("Купить ключи. Следующая задача позвонить Саше",TaskStore.WORK).size()==2,"multiple tasks");
+   java.util.Calendar fixed=java.util.Calendar.getInstance();fixed.clear();fixed.set(2026,11,18,10,0,0);long now=fixed.getTimeInMillis();
+   dateTest(now,"Напомни двадцатого в десять ноль ноль ТО","ТО",2026,12,20,10,0);
+   dateTest(now,"Напомни завтра девяти ноль ноль на ТО","на ТО",2026,12,19,9,0);
+   dateTest(now,"20 декабря в 10:30 ТО","ТО",2026,12,20,10,30);
+   dateTest(now,"20.12 в 10:30 ТО","ТО",2026,12,20,10,30);
+   dateTest(now,"В понедельник в 9 утра позвонить","позвонить",2026,12,21,9,0);
+   dateTest(now,"5-го в 10 купить ключи","купить ключи",2027,1,5,10,0);
+   dateTest(now,"ТО двадцатого в десять","ТО",2026,12,20,10,0);
+   dateTest(now,"Проверить камеры через две минуты","Проверить камеры",2026,12,18,10,2);
    stage("manual launch");Activity a=launch();stage("manual editor launched");ui(()->{
     EditText e=findEdit(a.getWindow().getDecorView());require(e!=null,"editor");
+    e.setText("Напомни завтра в десять ноль ноль ТО");
+    require(containsText(a.getWindow().getDecorView(),"Задача: ТО"),"voice preview parsed title");
+    require(containsText(a.getWindow().getDecorView(),"в 10:00"),"voice preview parsed time");
     e.setText("Проверить камеры");Button b=findSave(a.getWindow().getDecorView());require(b!=null,"save button");b.performClick();
    });waitForIdleSync();require(p.getString("items","").contains("Проверить камеры"),"manual task persisted");
    stage("manual task stored; voice launch");Activity v=launch();stage("voice editor launched");ui(()->{
-    try{Method m=VoiceInputActivity.class.getDeclaredMethod("onActivityResult",int.class,int.class,Intent.class);m.setAccessible(true);Intent data=new Intent().putStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS,new java.util.ArrayList<>(java.util.Arrays.asList("Позвонить Саше")));m.invoke(v,VoiceInputActivity.SYSTEM,Activity.RESULT_OK,data);}
+    try{Method m=VoiceInputActivity.class.getDeclaredMethod("onActivityResult",int.class,int.class,Intent.class);m.setAccessible(true);Intent data=new Intent().putStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS,new java.util.ArrayList<>(java.util.Arrays.asList("Напомни завтра в десять ноль ноль Позвонить Саше")));m.invoke(v,VoiceInputActivity.SYSTEM,Activity.RESULT_OK,data);}
     catch(Exception e){throw new AssertionError("insert recognized text",e);}
     EditText e=findEdit(v.getWindow().getDecorView());require(e.getText().toString().contains("Позвонить Саше"),"recognized text displayed");
+    require(containsText(v.getWindow().getDecorView(),"Задача: Позвонить Саше"),"recognized task preview");
+    require(containsText(v.getWindow().getDecorView(),"в 10:00"),"recognized time preview");
     findSave(v.getWindow().getDecorView()).performClick();
    });waitForIdleSync();require(p.getString("items","").contains("Позвонить Саше"),"recognized task persisted");
+   java.util.Calendar tomorrow=java.util.Calendar.getInstance();tomorrow.add(java.util.Calendar.DATE,1);tomorrow.set(java.util.Calendar.HOUR_OF_DAY,10);tomorrow.set(java.util.Calendar.MINUTE,0);tomorrow.set(java.util.Calendar.SECOND,0);tomorrow.set(java.util.Calendar.MILLISECOND,0);
+   boolean dueStored=false;for(TaskStore.Task t:TaskStore.load(c))if(t.text.equals("Позвонить Саше")&&t.due==tomorrow.getTimeInMillis())dueStored=true;
+   require(dueStored,"recognized date and task persisted");
    stage("voice task stored; draft launch");Activity draft=launch();ui(()->{findEdit(draft.getWindow().getDecorView()).setText("Черновик");draft.finish();});waitForIdleSync();
    stage("draft written; restore");Activity restored=launch();ui(()->{require(findEdit(restored.getWindow().getDecorView()).getText().toString().equals("Черновик"),"draft restored");restored.finish();});waitForIdleSync();
    stage("calendar apply");ui(()->{
