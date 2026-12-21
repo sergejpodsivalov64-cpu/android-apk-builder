@@ -78,9 +78,31 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
     RemoteViews views=new RemoteViews(c.getPackageName(),R.layout.widget);
     views.setTextViewText(R.id.day0,"1");views.setViewLayoutHeight(R.id.week0,48,TypedValue.COMPLEX_UNIT_DIP);
     View w=views.apply(c,new FrameLayout(c));
-    require(w.findViewById(R.id.day41)!=null,"calendar grid");require(w.findViewById(R.id.mic)!=null,"mic control");require(w.findViewById(R.id.add)!=null,"manual control");
+    require(w.findViewById(R.id.day41)!=null,"calendar grid");require(w.findViewById(R.id.mic)!=null,"mic control");require(w.findViewById(R.id.add)!=null,"manual control");require(w.findViewById(R.id.shopping)!=null,"shopping widget shortcut");
     require(w.findViewById(R.id.week0).getLayoutParams().height>0,"dynamic calendar height");
    });
+   stage("shopping UI and persistence");
+   Activity shop=startActivitySync(new Intent(c,ShoppingActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));waitForIdleSync();
+   ui(()->{ShoppingActivity page=(ShoppingActivity)shop;page.quick.setText("Молоко, Хлеб");page.quickAdd();require(containsText(shop.getWindow().getDecorView(),"Осталось: 2"),"shopping count");});
+   require(ShoppingStore.load(c).size()==2,"shopping list persisted");
+   ui(()->{ShoppingStore.Item x=ShoppingStore.load(c).get(0);x.bought=true;x.amount="2 л";ShoppingStore.put(c,x);((ShoppingActivity)shop).refresh();require(containsText(shop.getWindow().getDecorView(),"Куплено: 1"),"shopping checked state");shop.finish();});waitForIdleSync();
+   require(ShoppingStore.remaining(c)==1,"unchecked item preserved");
+   org.json.JSONObject backup=TaskStore.backup(c);p.edit().remove("shopping").commit();TaskStore.restore(c,backup);
+   require(ShoppingStore.load(c).size()==2&&ShoppingStore.remaining(c)==1,"shopping restored from backup");
+   ShoppingStore.clearBought(c);require(ShoppingStore.load(c).size()==1,"only bought cleared");
+   stage("exact alarm loop");
+   require(c.getSystemService(AlarmManager.class).canScheduleExactAlarms(),"exact alarm access");
+   TaskStore.Task alarm=new TaskStore.Task();alarm.text="Тест напоминания";alarm.due=System.currentTimeMillis()+2500;
+   ui(()->TaskStore.put(c,alarm));
+   boolean[] active={false};for(int j=0;j<20&&!active[0];j++){SystemClock.sleep(500);ui(()->active[0]=AlarmSoundService.active(alarm.id));}
+   require(active[0],"scheduled alarm started service");
+   SystemClock.sleep(4000);ui(()->require(AlarmSoundService.active(alarm.id),"alarm stays active"));
+   long before=System.currentTimeMillis();
+   ui(()->ReminderReceiver.decide(c,alarm.id,ReminderReceiver.SNOOZE));waitForIdleSync();
+   TaskStore.Task snoozed=TaskStore.get(c,alarm.id);require(snoozed.due>=before+599000&&!snoozed.notified,"snooze persisted");
+   ui(()->require(!AlarmSoundService.active(alarm.id),"snooze stopped sound service"));
+   ui(()->ReminderReceiver.decide(c,alarm.id,ReminderReceiver.DONE));require(TaskStore.get(c,alarm.id).done,"done from alarm");
+   stage("all 6.0 smoke checks passed");
    results.putString("stream","\nVOICE_WIDGET_SMOKE_PASS\n");finish(Activity.RESULT_OK,results);
   }catch(Throwable e){android.util.Log.e("MoiDelaSmoke","FAILED",e);results.putString("stream","\nVOICE_WIDGET_SMOKE_FAIL: "+android.util.Log.getStackTraceString(e)+"\n");finish(Activity.RESULT_CANCELED,results);}
  }

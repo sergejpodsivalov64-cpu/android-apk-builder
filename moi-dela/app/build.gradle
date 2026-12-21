@@ -6,8 +6,8 @@ android {
   applicationId 'ru.moidela'
   minSdk 26
   targetSdk 33
-  versionCode 8
-  versionName '5.1'
+  versionCode 9
+  versionName '6.0'
   testApplicationId 'ru.moidela.test'
   testInstrumentationRunner 'ru.moidela.VoiceSmokeInstrumentation'
  }

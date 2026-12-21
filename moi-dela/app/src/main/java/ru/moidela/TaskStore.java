@@ -77,7 +77,8 @@ final class TaskStore {
   s.put("widgetColor",p.getInt("widgetColor",0));s.put("opacity",p.getInt("opacity",3));
   s.put("rows",p.getInt("rows",5));s.put("widgetCategory",p.getString("widgetCategory","Все"));
   s.put("defaultCategory",p.getString("defaultCategory",WORK));s.put("systemCalendar",p.getBoolean("systemCalendar",false));
-  return new JSONObject().put("format","moi-dela-backup").put("version",1).put("tasks",json(load(c))).put("settings",s);
+  s.put("alarmTone",p.getString("alarmTone",""));s.put("alarmVolume",p.getInt("alarmVolume",100));s.put("alarmVibrate",p.getBoolean("alarmVibrate",true));s.put("shoppingKeepScreen",p.getBoolean("shoppingKeepScreen",false));
+  return new JSONObject().put("format","moi-dela-backup").put("version",2).put("tasks",json(load(c))).put("settings",s).put("shopping",ShoppingStore.json(ShoppingStore.load(c)));
  }
  static synchronized int restore(Context c,JSONObject data)throws JSONException {
   if(!"moi-dela-backup".equals(data.optString("format")))throw new JSONException("Неизвестный формат");
@@ -86,13 +87,14 @@ final class TaskStore {
   int count=0;for(int i=0;i<arr.length();i++){JSONObject o=arr.optJSONObject(i);if(o==null)throw new JSONException("Повреждённая задача");
    Task t=Task.from(o);if(!t.text.isEmpty()&&ids.add(t.id)){if(t.due>0&&t.due<System.currentTimeMillis())t.notified=true;a.add(t);count++;}}
   write(c,a);
+  ShoppingStore.merge(c,data.optJSONArray("shopping"));
   JSONObject s=data.optJSONObject("settings");if(s!=null){
    SharedPreferences.Editor e=prefs(c).edit();
    e.putBoolean("dark",s.optBoolean("dark",false)).putInt("size",Math.max(14,Math.min(24,s.optInt("size",18))));
    e.putInt("widgetColor",Math.max(0,Math.min(3,s.optInt("widgetColor",0)))).putInt("opacity",Math.max(0,Math.min(3,s.optInt("opacity",3))));
    e.putInt("rows",Math.max(1,Math.min(5,s.optInt("rows",5))));
    String cat=s.optString("widgetCategory","Все");e.putString("widgetCategory",WORK.equals(cat)||PERSONAL.equals(cat)?cat:"Все");
-   e.putString("defaultCategory",PERSONAL.equals(s.optString("defaultCategory"))?PERSONAL:WORK);e.putBoolean("systemCalendar",s.optBoolean("systemCalendar",false));e.apply();
+   e.putString("defaultCategory",PERSONAL.equals(s.optString("defaultCategory"))?PERSONAL:WORK);e.putBoolean("systemCalendar",s.optBoolean("systemCalendar",false));e.putString("alarmTone",s.optString("alarmTone","")).putInt("alarmVolume",Math.max(10,Math.min(100,s.optInt("alarmVolume",100)))).putBoolean("alarmVibrate",s.optBoolean("alarmVibrate",true)).putBoolean("shoppingKeepScreen",s.optBoolean("shoppingKeepScreen",false));e.apply();
   }
   ReminderReceiver.reschedule(c);refresh(c);return count;
  }

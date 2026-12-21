@@ -105,7 +105,8 @@ public class TaskWidget extends AppWidgetProvider {
    v.setTextViewText(R.id.empty,chosen.isEmpty()?"Нет активных задач":"Нет дел на эту дату");
    Intent app=new Intent(c,MainActivity.class).setData(Uri.parse("moidela://main"));
    v.setOnClickPendingIntent(R.id.title,PendingIntent.getActivity(c,0,app,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE));
-   v.setOnClickPendingIntent(R.id.mic,quick(c,"voice",null,chosen,id));v.setOnClickPendingIntent(R.id.add,quick(c,"manual",null,chosen,id));
+   v.setOnClickPendingIntent(R.id.mic,quick(c,"voice",null,chosen,id));v.setOnClickPendingIntent(R.id.shopping,PendingIntent.getActivity(c,id,new Intent(c,ShoppingActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE));
+   v.setOnClickPendingIntent(R.id.add,quick(c,"manual",null,chosen,id));
    for(int j=0;j<5;j++){
     if(j>=tasks.size()||j>=capacity){v.setViewVisibility(ROWS[j],View.GONE);continue;}
     TaskStore.Task t=tasks.get(j);v.setViewVisibility(ROWS[j],View.VISIBLE);

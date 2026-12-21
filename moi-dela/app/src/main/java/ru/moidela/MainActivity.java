@@ -20,24 +20,25 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 
 public class MainActivity extends Activity {
- static final int NOTIFY=43, BACKUP=44, RESTORE=45, CALENDAR_PERMISSION=46;
+ static final int NOTIFY=43, BACKUP=44, RESTORE=45, CALENDAR_PERMISSION=46, ALARM_TONE=47;
  static final int BLUE=0xff3867da;
  private LinearLayout root,list,categoryBar,tabBar;
- private TextView summary;
+ private TextView summary, shoppingLink;
  private String filter="Все";
  private boolean archive=false, dark=false, permissionPending=false;
  private int bg,fg,muted,card;
- private boolean lastNotificationAllowed=false;
+ private boolean lastNotificationAllowed=false, lastExactAllowed=false;
  private String selectedDay="";
+ private TextView toneName;
  protected boolean quickMode(){return false;}
  private SharedPreferences prefs(){return TaskStore.prefs(this);}
  private int dp(float x){return (int)(getResources().getDisplayMetrics().density*x+.5f);}
  private void colors(){dark=prefs().getBoolean("dark",false);bg=dark?0xff0f1728:0xfff4f6fb;fg=dark?0xfff5f7fc:0xff15243b;muted=dark?0xffaebcd1:0xff63748d;card=dark?0xff1a273d:Color.WHITE;}
  @Override public void onCreate(Bundle b){
-  super.onCreate(b);ReminderReceiver.channel(this);lastNotificationAllowed=ReminderReceiver.allowed(this);colors();
+  super.onCreate(b);ReminderReceiver.channel(this);lastNotificationAllowed=ReminderReceiver.allowed(this);lastExactAllowed=Build.VERSION.SDK_INT<31||getSystemService(AlarmManager.class).canScheduleExactAlarms();colors();
   if(quickMode()){openQuick(getIntent());return;}
   if(getIntent().getBooleanExtra("voice",false)){startActivity(new Intent(this,VoiceInputActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));finish();return;}
-  showMain();
+  showMain();ReminderReceiver.reschedule(this);
  }
  @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);if(quickMode())openQuick(i);}
  private void openQuick(Intent i){
@@ -65,7 +66,7 @@ public class MainActivity extends Activity {
    .setPositiveButton("Закрыть",(x,w)->finishQuick()).setNeutralButton("Добавить дело",(x,w)->editTask(null)).create();
   d.setOnCancelListener(x->finishQuick());d.show();
  }
- @Override protected void onResume(){super.onResume();boolean now=ReminderReceiver.allowed(this);if(now&&!lastNotificationAllowed)ReminderReceiver.reschedule(this);lastNotificationAllowed=now;if(!quickMode()&&list!=null)refresh();}
+ @Override protected void onResume(){super.onResume();boolean now=ReminderReceiver.allowed(this);boolean exact=Build.VERSION.SDK_INT<31||getSystemService(AlarmManager.class).canScheduleExactAlarms();if((now&&!lastNotificationAllowed)||(exact&&!lastExactAllowed))ReminderReceiver.reschedule(this);lastNotificationAllowed=now;lastExactAllowed=exact;if(!quickMode()&&list!=null)refresh();}
  private void toast(String message){Toast.makeText(this,message,Toast.LENGTH_SHORT).show();}
  private GradientDrawable rounded(int c,float radius){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(radius));return d;}
  private LinearLayout vertical(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
@@ -88,7 +89,9 @@ public class MainActivity extends Activity {
   LinearLayout actions=horizontal();
   actions.addView(action("🎙  Надиктовать",BLUE,Color.WHITE,v->showVoice()),new LinearLayout.LayoutParams(0,dp(52),1));
   LinearLayout.LayoutParams right=new LinearLayout.LayoutParams(0,dp(52),1);right.leftMargin=dp(8);
-  actions.addView(action("+  Новая задача",card,fg,v->editTask(null)),right);root.addView(actions);gap(root,14);
+  actions.addView(action("+  Новая задача",card,fg,v->editTask(null)),right);root.addView(actions);gap(root,8);
+  shoppingLink=action("🛒  Список покупок",card,fg,v->startActivity(new Intent(this,ShoppingActivity.class)));
+  root.addView(shoppingLink,new LinearLayout.LayoutParams(-1,dp(48)));gap(root,12);
   tabBar=horizontal();root.addView(tabBar);gap(root,8);
   categoryBar=horizontal();root.addView(categoryBar);gap(root,10);
   ScrollView sc=new ScrollView(this);sc.setFillViewport(true);list=vertical();sc.addView(list,new ScrollView.LayoutParams(-1,-2));root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
@@ -107,7 +110,7 @@ public class MainActivity extends Activity {
   }
  }
  private void refresh(){
-  if(list==null)return;drawTabs();list.removeAllViews();ArrayList<TaskStore.Task> all=TaskStore.load(this);int open=0,work=0,personal=0;
+  if(list==null)return;if(shoppingLink!=null)shoppingLink.setText("🛒  Список покупок  •  "+ShoppingStore.remaining(this));drawTabs();list.removeAllViews();ArrayList<TaskStore.Task> all=TaskStore.load(this);int open=0,work=0,personal=0;
   for(TaskStore.Task t:all)if(!t.done){open++;if(TaskStore.WORK.equals(t.category))work++;else personal++;}
   summary.setText("Осталось: "+open+"  •  Работа: "+work+"  •  Личное: "+personal);
   ArrayList<TaskStore.Task> shown=TaskStore.visible(this,archive,filter);
@@ -188,6 +191,7 @@ public class MainActivity extends Activity {
   d.show();
   if(existing==null){input.requestFocus();if(d.getWindow()!=null)d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);}
  }
+ private String alarmToneLabel(){String uri=prefs().getString("alarmTone","");if(uri.isEmpty())return "Мелодия: системный будильник";try{android.media.Ringtone r=android.media.RingtoneManager.getRingtone(this,Uri.parse(uri));return "Мелодия: "+(r==null?"будильник":r.getTitle(this));}catch(Exception e){return "Мелодия: системный будильник";}}
  private void showSettings(){
   LinearLayout b=dialogBox();Switch night=new Switch(this);night.setText("Тёмная тема приложения");night.setChecked(dark);b.addView(night);
   b.addView(label("Цвет виджета"));Spinner color=spinner(new String[]{"Тёмно-синий","Графит","Синий","Светлый"},prefs().getInt("widgetColor",0));b.addView(color);
@@ -199,7 +203,29 @@ public class MainActivity extends Activity {
   b.addView(label("Категория новой задачи"));Spinner defaultCat=spinner(new String[]{TaskStore.WORK,TaskStore.PERSONAL},TaskStore.PERSONAL.equals(prefs().getString("defaultCategory",TaskStore.WORK))?1:0);b.addView(defaultCat);
   b.addView(label("Календарь телефона"));Switch calendarSync=new Switch(this);calendarSync.setText("Показывать события календаря");calendarSync.setChecked(prefs().getBoolean("systemCalendar",false));b.addView(calendarSync);
   b.addView(text("События читаются только на телефоне. Доступ можно отключить в любой момент.",13,0xff53657d));
-  b.addView(label("Напоминания"));
+  b.addView(label("Звуковые напоминания"));
+  toneName=text(alarmToneLabel(),15,0xff15243b);b.addView(toneName);
+  Button chooseTone=button("Выбрать мелодию");b.addView(chooseTone);chooseTone.setOnClickListener(v->{
+   Intent picker=new Intent(android.media.RingtoneManager.ACTION_RINGTONE_PICKER);
+   String uri=prefs().getString("alarmTone","");
+   picker.putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE,android.media.RingtoneManager.TYPE_ALARM)
+    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT,true).putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT,false)
+    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI,android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM))
+    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,uri.isEmpty()?android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM):Uri.parse(uri));
+   try{startActivityForResult(picker,ALARM_TONE);}catch(Exception e){toast("Используется системный звук будильника");}
+  });
+  TextView volText=text("Громкость приложения: "+prefs().getInt("alarmVolume",100)+"%",14,0xff53657d);b.addView(volText);SeekBar alarmVolume=new SeekBar(this);alarmVolume.setMax(90);alarmVolume.setProgress(prefs().getInt("alarmVolume",100)-10);b.addView(alarmVolume);
+  alarmVolume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int val,boolean user){volText.setText("Громкость приложения: "+(val+10)+"%");if(user)prefs().edit().putInt("alarmVolume",val+10).apply();}});
+  Switch vibrate=new Switch(this);vibrate.setText("Вибрация до отключения");vibrate.setChecked(prefs().getBoolean("alarmVibrate",true));b.addView(vibrate);vibrate.setOnCheckedChangeListener((btn,checked)->prefs().edit().putBoolean("alarmVibrate",checked).apply());
+  b.addView(text("Мелодия повторяется до отключения. Фактическая громкость зависит от системной громкости будильника.",13,0xff53657d));
+  Button test=button("Проверить сигнал сейчас");b.addView(test);test.setOnClickListener(v->{
+   if(!ReminderReceiver.allowed(this)){requestNotificationIfNeeded();return;}
+   try{AlarmSoundService.start(this,AlarmSoundService.TEST,"Проверка звука");startActivity(new Intent(this,AlarmActivity.class).putExtra("id",AlarmSoundService.TEST));}catch(Exception e){toast("Не удалось запустить звук");}
+  });
+  Button stopAll=button("Отключить все сигналы");b.addView(stopAll);stopAll.setOnClickListener(v->{AlarmSoundService.dismissAll(this);toast("Сигналы отключены");});
+  if(Build.VERSION.SDK_INT>=34&&!getSystemService(NotificationManager.class).canUseFullScreenIntent()){
+   Button full=button("Разрешить экран будильника");b.addView(full);full.setOnClickListener(v->{try{startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,Uri.parse("package:"+getPackageName())));}catch(Exception e){toast("Настрой разрешение полноэкранных уведомлений в Android");}});
+  }
   TextView note=text("Разреши уведомления. Без разрешения на точные будильники Android может доставлять напоминания с задержкой.",13,0xff53657d);b.addView(note);
   Button permission=button("Разрешения уведомлений");b.addView(permission);permission.setOnClickListener(v->startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName())));
   if(Build.VERSION.SDK_INT>=31&&!getSystemService(AlarmManager.class).canScheduleExactAlarms()){
@@ -229,7 +255,9 @@ public class MainActivity extends Activity {
  }
  @Override protected void onActivityResult(int request,int result,Intent data){
   super.onActivityResult(request,result,data);
-  if(result!=RESULT_OK||data==null||data.getData()==null)return;
+  if(result!=RESULT_OK||data==null)return;
+  if(request==ALARM_TONE){Uri picked=data.getParcelableExtra(android.media.RingtoneManager.EXTRA_RINGTONE_PICKED_URI);prefs().edit().putString("alarmTone",picked==null?"":picked.toString()).apply();if(toneName!=null)toneName.setText(alarmToneLabel());return;}
+  if(data.getData()==null)return;
   Uri uri=data.getData();
   try{
    if(request==BACKUP){try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException();out.write(TaskStore.backup(this).toString(2).getBytes(StandardCharsets.UTF_8));}toast("Резервная копия сохранена");}
