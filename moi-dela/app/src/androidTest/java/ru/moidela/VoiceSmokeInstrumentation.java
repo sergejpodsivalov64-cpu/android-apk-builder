@@ -102,7 +102,36 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
    TaskStore.Task snoozed=TaskStore.get(c,alarm.id);require(snoozed.due>=before+599000&&!snoozed.notified,"snooze persisted");
    ui(()->require(!AlarmSoundService.active(alarm.id),"snooze stopped sound service"));
    ui(()->ReminderReceiver.decide(c,alarm.id,ReminderReceiver.DONE));require(TaskStore.get(c,alarm.id).done,"done from alarm");
-   stage("all 6.0 smoke checks passed");
+   stage("repeat rules and voice commands");
+   java.util.Calendar date=java.util.Calendar.getInstance();date.clear();date.set(2027,0,31,9,0,0);long jan31=date.getTimeInMillis();date.set(2027,1,28,9,0,0);long feb28=date.getTimeInMillis();date.set(2027,2,31,9,0,0);long mar31=date.getTimeInMillis();
+   require(RepeatRule.next(jan31,jan31,RepeatRule.MONTHLY)==feb28,"short month");
+   require(RepeatRule.next(jan31,feb28,RepeatRule.MONTHLY)==mar31,"month anchor preserved");
+   date.clear();date.set(2026,11,18,9,0,0);long friday=date.getTimeInMillis();date.set(2026,11,21,9,0,0);require(RepeatRule.next(friday,friday,RepeatRule.WEEKDAYS)==date.getTimeInMillis(),"weekdays skip weekend");
+   TaskStore.Task repeated=VoiceParser.parseAt("Напомни каждый день в 9 проверить камеры",TaskStore.WORK,now).get(0);
+   require(repeated.repeat==RepeatRule.DAILY&&repeated.text.equals("проверить камеры"),"daily voice parser");
+   TaskStore.Task weekly=VoiceParser.parseAt("Каждую среду в 10 позвонить",TaskStore.WORK,now).get(0);
+   require(weekly.repeat==RepeatRule.WEEKLY&&weekly.text.equals("позвонить"),"weekly voice parser");
+   date.clear();date.set(2026,11,23,10,0,0);require(weekly.due==date.getTimeInMillis(),"weekly first Wednesday");
+   TaskStore.Task recurring=new TaskStore.Task();recurring.text="Повторяемый тест";recurring.due=System.currentTimeMillis()+3600000;recurring.repeat=RepeatRule.DAILY;recurring.repeatAnchor=recurring.due;recurring.subtasks.add(new TaskStore.Subtask("Ключи",true));long oldDue=recurring.due;
+   ui(()->{TaskStore.put(c,recurring);TaskStore.complete(c,recurring.id,true);});
+   TaskStore.Task next=TaskStore.get(c,recurring.id);require(!next.done&&next.due>oldDue&&!next.subtasks.get(0).done,"next daily occurrence and reset subtasks");
+   boolean archived=false;for(TaskStore.Task task:TaskStore.load(c))if(task.done&&task.text.equals(recurring.text)&&task.subtasks.size()==1&&task.subtasks.get(0).done)archived=true;require(archived,"archived occurrence checklist");
+   SmartCommand purchases=SmartCommand.parse("Добавь в список покупок молоко и яблоки",TaskStore.load(c),now);require(purchases!=null&&purchases.valid()&&purchases.items.size()==2,"shopping voice command");int oldCount=ShoppingStore.load(c).size();purchases.apply(c);require(ShoppingStore.load(c).size()==oldCount+2,"voice purchases persisted");
+   SmartCommand sub=SmartCommand.parse("Добавь подзадачу взять кабель к задаче Повторяемый тест",TaskStore.load(c),now);require(sub!=null&&sub.valid(),"subtask voice command");ui(()->sub.apply(c));require(TaskStore.get(c,recurring.id).subtasks.size()==2,"voice checklist persisted");
+   SmartCommand move=SmartCommand.parse("Перенеси Повторяемый тест на завтра в десять",TaskStore.load(c),System.currentTimeMillis());require(move!=null&&move.valid(),"move voice command");ui(()->move.apply(c));require(TaskStore.get(c,recurring.id).due==move.due,"voice move persisted");
+   SmartCommand missing=SmartCommand.parse("Перенеси несуществующую задачу на завтра",TaskStore.load(c),now);require(missing!=null&&!missing.valid(),"missing task safe");
+   stage("location registration, saved configuration and entering event");
+   require(PlaceReminder.ready(c),"location permissions");
+   TaskStore.Task near=new TaskStore.Task();near.text="Зайти в магазин";near.place=new PlaceReminder.Place("Тестовая точка",55.75,37.62,200);
+   Activity placeScreen=startActivitySync(new Intent(c,PlacePickerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));waitForIdleSync();
+   ui(()->{require(containsText(placeScreen.getWindow().getDecorView(),"Напоминание по месту"),"location picker displayed");TaskStore.put(c,near);require(PlaceReminder.sync(c,near),"location alert registered");});
+   TaskStore.Task loadedNear=TaskStore.get(c,near.id);require(loadedNear.place!=null&&loadedNear.place.radius==200&&loadedNear.due==0,"location config persisted");
+   ui(()->new PlaceReminder().onReceive(c,new Intent(PlaceReminder.ENTER).putExtra("id",near.id).putExtra(android.location.LocationManager.KEY_PROXIMITY_ENTERING,true)));
+   boolean[] placeActive={false};for(int j=0;j<20&&!placeActive[0];j++){SystemClock.sleep(300);ui(()->placeActive[0]=AlarmSoundService.active(near.id));}
+   require(placeActive[0],"synthetic location entry starts reminder");
+   ui(()->ReminderReceiver.decide(c,near.id,ReminderReceiver.STOP));require(TaskStore.get(c,near.id).notified,"location acknowledgement stored");
+   ui(()->placeScreen.finish());waitForIdleSync();
+   stage("all 7.0 smoke checks passed");
    results.putString("stream","\nVOICE_WIDGET_SMOKE_PASS\n");finish(Activity.RESULT_OK,results);
   }catch(Throwable e){android.util.Log.e("MoiDelaSmoke","FAILED",e);results.putString("stream","\nVOICE_WIDGET_SMOKE_FAIL: "+android.util.Log.getStackTraceString(e)+"\n");finish(Activity.RESULT_CANCELED,results);}
  }

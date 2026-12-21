@@ -7,11 +7,22 @@ import java.util.*;
 
 final class TaskStore {
  static final String WORK="Работа", PERSONAL="Личное";
+ static class Subtask {
+  String text="";boolean done=false;
+  Subtask(String text,boolean done){this.text=text;this.done=done;}
+  JSONObject json()throws JSONException{return new JSONObject().put("text",text).put("done",done);}
+ }
  static class Task {
   String id=UUID.randomUUID().toString(), text="", category=WORK;
   int priority=0;
   long created=System.currentTimeMillis(), due=0, doneAt=0;
   boolean done=false, notified=false;
+  int repeat=RepeatRule.NONE;long repeatAnchor=0;
+  ArrayList<Subtask> subtasks=new ArrayList<>();
+  PlaceReminder.Place place;
+  int subDone(){int n=0;for(Subtask s:subtasks)if(s.done)n++;return n;}
+  boolean hasReminder(){return due>0||place!=null;}
+
   static Task from(JSONObject o) {
    Task t=new Task();
    t.id=o.optString("id",t.id);
@@ -21,11 +32,17 @@ final class TaskStore {
    t.priority=Math.max(0,Math.min(2,o.optInt("priority",0)));
    t.created=o.optLong("created",t.created); t.due=Math.max(0,o.optLong("due",0));
    t.done=o.optBoolean("done");t.doneAt=o.optLong("doneAt",0);t.notified=o.optBoolean("notified");
+   t.repeat=RepeatRule.valid(o.optInt("repeat",0));t.repeatAnchor=Math.max(0,o.optLong("repeatAnchor",t.due));
+   t.place=PlaceReminder.Place.from(o.optJSONObject("place"));
+   if(t.place!=null){t.due=0;t.repeat=RepeatRule.NONE;t.repeatAnchor=0;}
+   if(t.due<=0){t.repeat=RepeatRule.NONE;t.repeatAnchor=0;}
+   JSONArray sub=o.optJSONArray("subtasks");if(sub!=null)for(int j=0;j<Math.min(200,sub.length());j++){JSONObject item=sub.optJSONObject(j);if(item!=null){String title=item.optString("text","").trim();if(!title.isEmpty())t.subtasks.add(new Subtask(title,item.optBoolean("done")));}}
    return t;
   }
   JSONObject json() { JSONObject o=new JSONObject();try{
    o.put("id",id).put("text",text).put("category",category).put("priority",priority)
-    .put("created",created).put("due",due).put("done",done).put("doneAt",doneAt).put("notified",notified);
+    .put("created",created).put("due",due).put("done",done).put("doneAt",doneAt).put("notified",notified).put("repeat",repeat).put("repeatAnchor",repeatAnchor);
+   JSONArray sub=new JSONArray();for(Subtask item:subtasks)sub.put(item.json());o.put("subtasks",sub);if(place!=null)o.put("place",place.json());
   }catch(JSONException ignored){}return o;}
  }
  static SharedPreferences prefs(Context c){return c.getSharedPreferences("tasks",Context.MODE_PRIVATE);}
@@ -45,16 +62,28 @@ final class TaskStore {
  static synchronized void put(Context c,Task t){upsert(c,Collections.singletonList(t));}
  static synchronized void upsert(Context c,List<Task> added){
   ArrayList<Task> a=load(c);for(Task t:added){
+   if(t.place!=null){t.due=0;t.repeat=0;t.repeatAnchor=0;}
+   else if(t.repeat!=0&&t.due>0&&t.repeatAnchor<=0)t.repeatAnchor=t.due;
    boolean found=false;for(int i=0;i<a.size();i++)if(a.get(i).id.equals(t.id)){
-    Task old=a.get(i);if(old.due!=t.due)t.notified=false;
+    Task old=a.get(i);if(old.due!=t.due||!PlaceReminder.same(old.place,t.place))t.notified=false;
     a.set(i,t);found=true;break;
    }if(!found)a.add(t);
   }
   write(c,a);for(Task t:added)try{ReminderReceiver.schedule(c,t);}catch(RuntimeException ignored){}try{refresh(c);}catch(RuntimeException ignored){}
  }
  static synchronized void complete(Context c,String id,boolean done){
-  Task t=get(c,id);if(t==null)return;t.done=done;t.doneAt=done?System.currentTimeMillis():0;
-  if(!done&&t.due>System.currentTimeMillis())t.notified=false;
+  Task t=get(c,id);if(t==null||t.done==done)return;
+  long now=System.currentTimeMillis();
+  if(done&&t.repeat!=RepeatRule.NONE&&t.due>0){
+   Task archived=Task.from(t.json());archived.id=UUID.randomUUID().toString();archived.done=true;archived.doneAt=now;archived.repeat=0;archived.repeatAnchor=0;archived.notified=true;
+   ReminderReceiver.cancel(c,t.id);
+   long anchor=t.repeatAnchor>0?t.repeatAnchor:t.due;
+   t.due=RepeatRule.next(anchor,Math.max(now,t.due),t.repeat);t.repeatAnchor=anchor;t.notified=false;t.done=false;t.doneAt=0;
+   for(Subtask sub:t.subtasks)sub.done=false;
+   upsert(c,Arrays.asList(t,archived));return;
+  }
+  t.done=done;t.doneAt=done?now:0;
+  if(!done&&(t.due>now||t.place!=null))t.notified=false;
   put(c,t);
  }
  static synchronized void delete(Context c,String id){
@@ -78,7 +107,7 @@ final class TaskStore {
   s.put("rows",p.getInt("rows",5));s.put("widgetCategory",p.getString("widgetCategory","Все"));
   s.put("defaultCategory",p.getString("defaultCategory",WORK));s.put("systemCalendar",p.getBoolean("systemCalendar",false));
   s.put("alarmTone",p.getString("alarmTone",""));s.put("alarmVolume",p.getInt("alarmVolume",100));s.put("alarmVibrate",p.getBoolean("alarmVibrate",true));s.put("shoppingKeepScreen",p.getBoolean("shoppingKeepScreen",false));
-  return new JSONObject().put("format","moi-dela-backup").put("version",2).put("tasks",json(load(c))).put("settings",s).put("shopping",ShoppingStore.json(ShoppingStore.load(c)));
+  return new JSONObject().put("format","moi-dela-backup").put("version",3).put("tasks",json(load(c))).put("settings",s).put("shopping",ShoppingStore.json(ShoppingStore.load(c)));
  }
  static synchronized int restore(Context c,JSONObject data)throws JSONException {
   if(!"moi-dela-backup".equals(data.optString("format")))throw new JSONException("Неизвестный формат");

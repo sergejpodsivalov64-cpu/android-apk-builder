@@ -61,6 +61,7 @@ public class VoiceInputActivity extends Activity {
   voice=button("Встроенный микрофон");voice.setOnClickListener(v->{if(recording)stopListening();else startWithPermission();});row.addView(voice,new LinearLayout.LayoutParams(0,-2,1));
   Button keyboard=button("Клавиатура");keyboard.setOnClickListener(v->{stopCapture();showKeyboard();message("Используй микрофон на клавиатуре.");});row.addView(keyboard,new LinearLayout.LayoutParams(0,-2,1));
   save=button("Сохранить задачу");save.setTextColor(Color.WHITE);save.setBackgroundTintList(android.content.res.ColorStateList.valueOf(BLUE));save.setOnClickListener(v->saveTask());root.addView(save,new LinearLayout.LayoutParams(-1,dp(54)));
+  Button examples=button("Примеры голосовых команд");examples.setTextSize(13);examples.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Что можно сказать").setMessage("Напомни двадцатого в 10 про ТО\n\nКаждый день в 9 проверить заявки\n\nДобавь в список покупок молоко и хлеб\n\nПеренеси ТО на завтра в десять\n\nВыполни задачу ТО\n\nДобавь подзадачу взять ключи к задаче монтаж").setPositiveButton("Понятно",null).show());root.addView(examples,new LinearLayout.LayoutParams(-1,-2));
   Button close=button("Закрыть");close.setOnClickListener(v->{persistDraft();finish();});root.addView(close,new LinearLayout.LayoutParams(-1,-2));
   Button clear=button("Очистить черновик");clear.setTextSize(13);clear.setOnClickListener(v->{stopCapture();input.setText("");message("Черновик очищен.");});root.addView(clear,new LinearLayout.LayoutParams(-1,-2));
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.addView(root);setContentView(scroll);
@@ -87,8 +88,11 @@ public class VoiceInputActivity extends Activity {
  }
  private void updatePreview(){
   if(reminderPreview==null||input==null)return;
-  String content=input.getText().toString().trim();if(content.isEmpty()){reminderPreview.setVisibility(View.GONE);return;}
+  String content=input.getText().toString().trim();if(content.isEmpty()){reminderPreview.setVisibility(View.GONE);save.setText("Сохранить задачу");save.setEnabled(true);return;}
   reminderPreview.setVisibility(View.VISIBLE);
+  SmartCommand command=SmartCommand.parse(content,TaskStore.load(this),System.currentTimeMillis());
+  if(command!=null){save.setText("Выполнить команду");save.setEnabled(command.valid());reminderPreview.setText(command.preview());reminderPreview.setTextColor(command.valid()?FG:0xff8a4c13);reminderPreview.setBackground(rounded(command.valid()?0xffedf3ff:0xfffff3df,12));return;}
+  save.setText("Сохранить задачу");save.setEnabled(true);
   ArrayList<TaskStore.Task> tasks=parsedTasks(content);StringBuilder details=new StringBuilder();boolean warning=false;
   java.text.SimpleDateFormat dateFormat=new java.text.SimpleDateFormat("EEEE, dd.MM.yyyy 'в' HH:mm",new Locale("ru","RU"));
   for(int j=0;j<Math.min(3,tasks.size());j++){
@@ -97,6 +101,7 @@ public class VoiceInputActivity extends Activity {
    if(t.due>0){details.append("\nНапоминание: ").append(dateFormat.format(new Date(t.due)));if(t.due<=System.currentTimeMillis()){details.append(" (время прошло)");warning=true;}}
    else if(content.toLowerCase(Locale.ROOT).contains("напомни")){details.append("\nДата не распознана — уточни число и время.");warning=true;}
    else details.append("\nБез напоминания");
+   if(t.repeat!=0)details.append("\nПовтор: ").append(RepeatRule.label(t.repeat));
   }
   if(tasks.size()>3)details.append("\nИ ещё задач: ").append(tasks.size()-3);
   if(tasks.isEmpty()){details.append("Не удалось выделить задачу. Уточни текст.");warning=true;}
@@ -105,6 +110,14 @@ public class VoiceInputActivity extends Activity {
  }
  private void saveTask(){
   if(saved)return;stopCapture();String content=input.getText().toString().trim();if(content.isEmpty()){input.setError("Нужен текст задачи");return;}
+  SmartCommand command=SmartCommand.parse(content,TaskStore.load(this),System.currentTimeMillis());
+  if(command!=null){
+   if(!command.valid()){message(command.error);return;}save.setEnabled(false);
+   boolean needsNotification;
+   try{needsNotification=command.apply(this);}catch(RuntimeException e){save.setEnabled(true);message("Команда не выполнена. Проверь задачу.");commitDraft();return;}
+   saved=true;clearDraft();hideKeyboard();Toast.makeText(this,"Команда выполнена",Toast.LENGTH_SHORT).show();
+   if(needsNotification&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){permissionPending=true;requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},NOTIFY);}else finish();return;
+  }
   ArrayList<TaskStore.Task> tasks=parsedTasks(content);if(tasks.isEmpty()){input.setError("Не удалось выделить задачу");return;}
   save.setEnabled(false);message("Сохраняю задачу…");
   try{

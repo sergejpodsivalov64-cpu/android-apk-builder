@@ -96,6 +96,8 @@ final class VoiceParser {
   else{day=ds.resolve(now,hasClock?at:LocalTime.MAX);if(day==null)return null;if(!hasClock&&day.equals(now.toLocalDate())&&!day.atTime(at).isAfter(now.toLocalDateTime())){LocalDateTime later=now.toLocalDateTime().plusHours(1).withMinute(0).withSecond(0).withNano(0);day=later.toLocalDate();at=later.toLocalTime();}}
   long due=day.atTime(at).atZone(now.getZone()).toInstant().toEpochMilli();return new Schedule(due,rest);
  }
+ static final Pattern REPEAT=Pattern.compile("^(каждый день|ежедневно|каждое утро|по будням|по рабочим дням|каждый рабочий день|каждую неделю|еженедельно|каждый месяц|ежемесячно|каждый понедельник|каждый вторник|каждую среду|каждый четверг|каждую пятницу|каждую субботу|каждое воскресенье)"+WORD_BOUND,FLAGS);
+ static int repeatRule(String word){String w=norm(word);if(w.contains("будням")||w.contains("рабоч"))return RepeatRule.WEEKDAYS;if(w.contains("месяц"))return RepeatRule.MONTHLY;if(w.contains("недел")||w.contains("понедельник")||w.contains("вторник")||w.contains("среду")||w.contains("четверг")||w.contains("пятницу")||w.contains("субботу")||w.contains("воскресенье"))return RepeatRule.WEEKLY;return RepeatRule.DAILY;}
  static ArrayList<TaskStore.Task> parse(String text,String defaultCategory){return parseAt(text,defaultCategory,System.currentTimeMillis());}
  static ArrayList<TaskStore.Task> parseAt(String text,String defaultCategory,long nowMillis){
   ZonedDateTime now=Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault());ArrayList<TaskStore.Task> out=new ArrayList<>();
@@ -105,11 +107,20 @@ final class VoiceParser {
      if(p.equals("срочно"))t.priority=2;else if(p.equals("важно"))t.priority=1;else t.category=p.equals("работа")?TaskStore.WORK:TaskStore.PERSONAL;
      s=strip(s.substring(p.length()));changed=true;break;}}
    String spoken=PREFIX.matcher(s).replaceFirst("").trim();
+   Matcher recurrence=REPEAT.matcher(spoken);if(recurrence.find()){
+    String repeatWords=recurrence.group(1);t.repeat=repeatRule(repeatWords);String after=strip(spoken.substring(recurrence.end()));
+    String dayWord=repeatWords.substring(repeatWords.lastIndexOf(' ')+1);
+    if(t.repeat==RepeatRule.WEEKLY&&!norm(repeatWords).contains("недел"))spoken="в "+dayWord+" "+after;else spoken=after;
+    s=spoken;
+   }
    Schedule plan=schedule(spoken,now);if(plan!=null&&!plan.rest.isEmpty()){t.due=plan.due;s=plan.rest;}
    else{
     // Date/time at the end of a natural phrase, e.g. "ТО двадцатого в десять".
     Matcher boundary=Pattern.compile("\\s+").matcher(spoken);while(boundary.find()){int pos=boundary.end();Schedule suffix=schedule(spoken.substring(pos),now);if(suffix!=null&&suffix.rest.replaceAll("[.!?.,;\\s]","").isEmpty()){
      String task=spoken.substring(0,boundary.start()).trim();if(!task.isEmpty()){t.due=suffix.due;s=task;break;}}}
+   }
+   if(t.repeat!=0){
+    t.due=RepeatRule.first(t.due,nowMillis,t.repeat);t.repeatAnchor=t.due;
    }
    if(!s.isEmpty()){t.text=s;out.add(t);}
   }return out;

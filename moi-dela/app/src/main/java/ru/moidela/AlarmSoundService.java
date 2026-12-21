@@ -54,7 +54,7 @@ public class AlarmSoundService extends Service {
   if(id==null||title==null){if(waiting.isEmpty())stopSelf();return START_NOT_STICKY;}
   if(!TEST.equals(id)){
    TaskStore.Task t=TaskStore.get(this,id);
-   if(t==null||t.done||t.notified||t.due<=0||t.due>System.currentTimeMillis()+1000){if(waiting.isEmpty())stopSelf();return START_NOT_STICKY;}
+   if(t==null||t.done||t.notified||(t.place==null&&(t.due<=0||t.due>System.currentTimeMillis()+1000))){if(waiting.isEmpty())stopSelf();return START_NOT_STICKY;}
   }
   boolean fresh=waiting.isEmpty();waiting.put(id,title);String f=first();
   startForeground(NOTICE,notification(this,f,waiting.get(f),waiting.size(),fresh));

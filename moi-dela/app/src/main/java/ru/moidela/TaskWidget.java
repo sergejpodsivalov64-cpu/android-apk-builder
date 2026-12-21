@@ -111,7 +111,7 @@ public class TaskWidget extends AppWidgetProvider {
     if(j>=tasks.size()||j>=capacity){v.setViewVisibility(ROWS[j],View.GONE);continue;}
     TaskStore.Task t=tasks.get(j);v.setViewVisibility(ROWS[j],View.VISIBLE);
     String marker=t.priority==2?"!  ":t.priority==1?"•  ":"";String time=t.due>0?(chosen.isEmpty()?CalendarData.label(t.due)+" · ":CalendarData.time(t.due)+" · "):"";
-    v.setTextViewText(TEXTS[j],marker+time+t.text);v.setTextViewTextSize(TEXTS[j],TypedValue.COMPLEX_UNIT_SP,size);
+    v.setTextViewText(TEXTS[j],marker+(t.repeat!=0?"↻ ":"")+(t.place!=null?"📍 ":"")+time+t.text+(t.subtasks.isEmpty()?"":"  "+t.subDone()+"/"+t.subtasks.size()));v.setTextViewTextSize(TEXTS[j],TypedValue.COMPLEX_UNIT_SP,size);
     v.setTextColor(TEXTS[j],t.priority==2?(color==3?0xffb45309:0xfffbbf83):fg);v.setTextColor(CHECKS[j],muted);
     Intent complete=new Intent(c,WidgetActionReceiver.class).setAction("ru.moidela.DONE").setData(Uri.parse("moidela://done/"+Uri.encode(t.id))).putExtra("id",t.id);
     v.setOnClickPendingIntent(CHECKS[j],PendingIntent.getBroadcast(c,0,complete,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE));

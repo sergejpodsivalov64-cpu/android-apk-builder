@@ -20,7 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 
 public class MainActivity extends Activity {
- static final int NOTIFY=43, BACKUP=44, RESTORE=45, CALENDAR_PERMISSION=46, ALARM_TONE=47;
+ static final int NOTIFY=43, BACKUP=44, RESTORE=45, CALENDAR_PERMISSION=46, ALARM_TONE=47, PLACE=48;
  static final int BLUE=0xff3867da;
  private LinearLayout root,list,categoryBar,tabBar;
  private TextView summary, shoppingLink;
@@ -30,6 +30,7 @@ public class MainActivity extends Activity {
  private boolean lastNotificationAllowed=false, lastExactAllowed=false;
  private String selectedDay="";
  private TextView toneName;
+ private java.util.function.Consumer<PlaceReminder.Place> placeCallback;
  protected boolean quickMode(){return false;}
  private SharedPreferences prefs(){return TaskStore.prefs(this);}
  private int dp(float x){return (int)(getResources().getDisplayMetrics().density*x+.5f);}
@@ -66,7 +67,7 @@ public class MainActivity extends Activity {
    .setPositiveButton("Закрыть",(x,w)->finishQuick()).setNeutralButton("Добавить дело",(x,w)->editTask(null)).create();
   d.setOnCancelListener(x->finishQuick());d.show();
  }
- @Override protected void onResume(){super.onResume();boolean now=ReminderReceiver.allowed(this);boolean exact=Build.VERSION.SDK_INT<31||getSystemService(AlarmManager.class).canScheduleExactAlarms();if((now&&!lastNotificationAllowed)||(exact&&!lastExactAllowed))ReminderReceiver.reschedule(this);lastNotificationAllowed=now;lastExactAllowed=exact;if(!quickMode()&&list!=null)refresh();}
+ @Override protected void onResume(){super.onResume();boolean now=ReminderReceiver.allowed(this);boolean exact=Build.VERSION.SDK_INT<31||getSystemService(AlarmManager.class).canScheduleExactAlarms();if((now&&!lastNotificationAllowed)||(exact&&!lastExactAllowed))ReminderReceiver.reschedule(this);lastNotificationAllowed=now;lastExactAllowed=exact;PlaceReminder.syncAll(this);if(!quickMode()&&list!=null)refresh();}
  private void toast(String message){Toast.makeText(this,message,Toast.LENGTH_SHORT).show();}
  private GradientDrawable rounded(int c,float radius){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(radius));return d;}
  private LinearLayout vertical(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
@@ -129,6 +130,9 @@ public class MainActivity extends Activity {
    detail.addView(title);
    String meta=t.category+(t.priority==2?"  •  Срочно":t.priority==1?"  •  Важно":"");
    if(t.due>0)meta+="  •  "+format(t.due);
+   if(t.repeat!=0)meta+="  •  ↻ "+RepeatRule.label(t.repeat);
+   if(!t.subtasks.isEmpty())meta+="  •  "+t.subDone()+"/"+t.subtasks.size()+" пунктов";
+   if(t.place!=null)meta+="  •  📍 "+t.place.display()+(t.notified?" (сигнал завершён)":PlaceReminder.ready(this)&&PlaceReminder.enabled(this)?"":" ("+PlaceReminder.status(this)+")");
    if(archive&&t.doneAt>0)meta+="  •  Выполнено "+format(t.doneAt);
    TextView extra=text(meta,12,t.priority==2?(dark?0xfffbbf83:0xffb45309):muted);extra.setPadding(0,dp(5),0,0);detail.addView(extra);row.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
    detail.setOnClickListener(v->editTask(t));
@@ -150,6 +154,13 @@ public class MainActivity extends Activity {
    permissionPending=true;requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},NOTIFY);
   }else if(!ReminderReceiver.allowed(this))toast("Разреши уведомления в настройках телефона");
  }
+ private void renderSubtasks(LinearLayout list,ArrayList<TaskStore.Subtask> values){
+  list.removeAllViews();
+  for(TaskStore.Subtask item:new ArrayList<>(values)){
+   LinearLayout r=horizontal();CheckBox c=new CheckBox(this);c.setText(item.text);c.setTextSize(15);c.setChecked(item.done);c.setOnCheckedChangeListener((btn,on)->item.done=on);r.addView(c,new LinearLayout.LayoutParams(0,-2,1));
+   Button remove=button("×");remove.setContentDescription("Удалить пункт "+item.text);remove.setOnClickListener(v->{values.remove(item);renderSubtasks(list,values);});r.addView(remove,new LinearLayout.LayoutParams(dp(48),dp(48)));list.addView(r);
+  }
+ }
  private void editTask(TaskStore.Task existing){
   final TaskStore.Task t=existing==null?new TaskStore.Task():existing;
   if(existing==null){t.category=defaultCategory();t.due=defaultDue();}
@@ -157,9 +168,20 @@ public class MainActivity extends Activity {
   input.setTextSize(18);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);input.setMinLines(2);b.addView(input);
   b.addView(label("Категория"));Spinner cat=spinner(new String[]{TaskStore.WORK,TaskStore.PERSONAL},TaskStore.PERSONAL.equals(t.category)?1:0);b.addView(cat);
   b.addView(label("Приоритет"));Spinner pr=spinner(new String[]{"Обычный","Важно","Срочно"},t.priority);b.addView(pr);
+  b.addView(label("Подзадачи"));ArrayList<TaskStore.Subtask> sub=new ArrayList<>();for(TaskStore.Subtask item:t.subtasks)sub.add(new TaskStore.Subtask(item.text,item.done));
+  LinearLayout subList=vertical();b.addView(subList);renderSubtasks(subList,sub);
+  LinearLayout subInput=horizontal();EditText subText=new EditText(this);subText.setSingleLine(true);subText.setHint("Новый пункт");subInput.addView(subText,new LinearLayout.LayoutParams(0,-2,1));Button subAdd=button("+");subAdd.setContentDescription("Добавить подзадачу");subInput.addView(subAdd,new LinearLayout.LayoutParams(dp(48),dp(48)));b.addView(subInput);
+  subAdd.setOnClickListener(v->{String st=subText.getText().toString().trim();if(st.isEmpty()){subText.setError("Введи пункт");return;}if(sub.size()>=200){toast("Максимум 200 пунктов");return;}sub.add(new TaskStore.Subtask(st,false));subText.setText("");renderSubtasks(subList,sub);});
+  b.addView(label("Повторение"));Spinner repeating=spinner(RepeatRule.LABELS,t.repeat);b.addView(repeating);
+  TextView repeatHint=text("После выполнения будет создано следующее дело; без даты — в 09:00.",12,0xff53657d);b.addView(repeatHint);
+  final PlaceReminder.Place[] place={t.place};
   b.addView(label("Напоминание"));final long[] due={t.due};Button reminder=button(due[0]==0?"Выбрать дату и время":format(due[0]));b.addView(reminder);
   Button clear=button("Без напоминания");clear.setVisibility(due[0]>0?View.VISIBLE:View.GONE);b.addView(clear);
   clear.setOnClickListener(v->{due[0]=0;reminder.setText("Выбрать дату и время");clear.setVisibility(View.GONE);});
+  b.addView(label("Или напоминание при приближении"));Button placeButton=button(place[0]==null?"Выбрать место":place[0].display());b.addView(placeButton);Button clearPlace=button("Удалить место");clearPlace.setVisibility(place[0]==null?View.GONE:View.VISIBLE);b.addView(clearPlace);
+  clearPlace.setOnClickListener(v->{place[0]=null;placeButton.setText("Выбрать место");clearPlace.setVisibility(View.GONE);repeating.setEnabled(true);});
+  repeating.setEnabled(place[0]==null);
+  placeButton.setOnClickListener(v->{placeCallback=p->{place[0]=p;placeButton.setText(p.display());clearPlace.setVisibility(View.VISIBLE);due[0]=0;reminder.setText("Выбрать дату и время");clear.setVisibility(View.GONE);repeating.setSelection(0);repeating.setEnabled(false);};Intent i=new Intent(this,PlacePickerActivity.class);try{if(place[0]!=null)i.putExtra("place",place[0].json().toString());startActivityForResult(i,PLACE);}catch(Exception e){toast("Не удалось открыть выбор места");}});
   reminder.setOnClickListener(v->{
    Calendar start=Calendar.getInstance();if(due[0]>0)start.setTimeInMillis(due[0]);
    DatePickerDialog date=new DatePickerDialog(this,(picker,y,m,d)->{
@@ -167,7 +189,7 @@ public class MainActivity extends Activity {
     new TimePickerDialog(this,(picker2,h,min)->{
      selected.set(Calendar.HOUR_OF_DAY,h);selected.set(Calendar.MINUTE,min);
      if(selected.getTimeInMillis()<System.currentTimeMillis()){toast("Выбери время в будущем");return;}
-     due[0]=selected.getTimeInMillis();reminder.setText(format(due[0]));clear.setVisibility(View.VISIBLE);
+     due[0]=selected.getTimeInMillis();reminder.setText(format(due[0]));clear.setVisibility(View.VISIBLE);place[0]=null;placeButton.setText("Выбрать место");clearPlace.setVisibility(View.GONE);repeating.setEnabled(true);
     },start.get(Calendar.HOUR_OF_DAY),start.get(Calendar.MINUTE),true).show();
    },start.get(Calendar.YEAR),start.get(Calendar.MONTH),start.get(Calendar.DAY_OF_MONTH));
    date.getDatePicker().setMinDate(System.currentTimeMillis()-1000);date.show();
@@ -177,13 +199,21 @@ public class MainActivity extends Activity {
   if(existing!=null)builder.setNeutralButton("Удалить",null);
   AlertDialog d=builder.create();
   if(existing!=null&&existing.done){Button restore=button("Вернуть в активные");b.addView(restore);restore.setOnClickListener(v->{TaskStore.complete(this,t.id,false);d.dismiss();refresh();toast("Задача восстановлена");});}
-  d.setOnDismissListener(x->finishQuick());
+  d.setOnDismissListener(x->{placeCallback=null;finishQuick();});
   d.setOnShowListener(x->{
    d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
     String s=input.getText().toString().trim();if(s.isEmpty()){input.setError("Введи задачу");return;}
-    boolean dueChanged=t.due!=due[0];t.text=s;t.category=cat.getSelectedItem().toString();t.priority=pr.getSelectedItemPosition();t.due=due[0];
+    String pending=subText.getText().toString().trim();if(!pending.isEmpty()&&sub.size()<200)sub.add(new TaskStore.Subtask(pending,false));
+    int rule=place[0]==null?repeating.getSelectedItemPosition():0;
+    long next=place[0]==null?due[0]:0;
+    boolean changedRule=rule!=t.repeat;
+    if(rule!=0&&(next<=0||changedRule||next!=t.due))next=RepeatRule.first(next,System.currentTimeMillis(),rule);
+    boolean dueChanged=t.due!=next||!PlaceReminder.same(t.place,place[0]);
+    if(rule==0)t.repeatAnchor=0;else if(changedRule||dueChanged||t.repeatAnchor==0)t.repeatAnchor=next;
+    t.text=s;t.category=cat.getSelectedItem().toString();t.priority=pr.getSelectedItemPosition();t.due=next;t.repeat=rule;t.place=place[0];t.subtasks=sub;
     if(dueChanged)t.notified=false;try{TaskStore.put(this,t);}catch(Exception ex){toast("Не удалось сохранить задачу");return;}
-    if(t.due>0&&!t.done&&!t.notified)requestNotificationIfNeeded();refresh();toast("Задача сохранена");d.dismiss();finishQuick();
+    if(t.hasReminder()&&!t.done&&!t.notified)requestNotificationIfNeeded();
+    refresh();if(t.place!=null&&!PlaceReminder.ready(this))toast("Место сохранено. Разреши геолокацию всегда.");else if(t.place!=null&&!PlaceReminder.enabled(this))toast("Место сохранено. Включи геолокацию.");else toast("Задача сохранена");d.dismiss();finishQuick();
    });
    if(existing!=null)d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Удалить задачу?")
     .setMessage(t.text).setNegativeButton("Отмена",null).setPositiveButton("Удалить",(dd,w)->{TaskStore.delete(this,t.id);refresh();d.dismiss();finishQuick();toast("Задача удалена");}).show());
@@ -231,6 +261,8 @@ public class MainActivity extends Activity {
   if(Build.VERSION.SDK_INT>=31&&!getSystemService(AlarmManager.class).canScheduleExactAlarms()){
    Button exact=button("Разрешить точные напоминания");b.addView(exact);exact.setOnClickListener(v->{try{startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:"+getPackageName())));}catch(Exception e){toast("Открой настройки телефона");}});
   }
+  b.addView(label("Местоположение"));b.addView(text("Напоминания по месту: "+PlaceReminder.status(this)+". Для фоновой работы нужен точный доступ «Всегда».",13,0xff53657d));
+  Button locationSettings=button("Настройки геолокации");b.addView(locationSettings);locationSettings.setOnClickListener(v->{try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));}catch(Exception e){toast("Открой настройки телефона");}});
   b.addView(label("Резервное копирование"));b.addView(text("Перед переустановкой сохрани копию. Восстановление добавит отсутствующие задачи из файла.",13,0xff53657d));
   Button export=button("Сохранить резервную копию");b.addView(export);export.setOnClickListener(v->{
    Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE,"MoiDela-backup.json");
@@ -255,6 +287,11 @@ public class MainActivity extends Activity {
  }
  @Override protected void onActivityResult(int request,int result,Intent data){
   super.onActivityResult(request,result,data);
+  if(request==PLACE){
+   java.util.function.Consumer<PlaceReminder.Place> callback=placeCallback;placeCallback=null;
+   if(result==RESULT_OK&&data!=null&&callback!=null)try{PlaceReminder.Place p=PlaceReminder.Place.from(new JSONObject(data.getStringExtra("place")));if(p!=null)callback.accept(p);}catch(Exception e){toast("Не удалось получить место");}
+   return;
+  }
   if(result!=RESULT_OK||data==null)return;
   if(request==ALARM_TONE){Uri picked=data.getParcelableExtra(android.media.RingtoneManager.EXTRA_RINGTONE_PICKED_URI);prefs().edit().putString("alarmTone",picked==null?"":picked.toString()).apply();if(toneName!=null)toneName.setText(alarmToneLabel());return;}
   if(data.getData()==null)return;
@@ -262,7 +299,7 @@ public class MainActivity extends Activity {
   try{
    if(request==BACKUP){try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException();out.write(TaskStore.backup(this).toString(2).getBytes(StandardCharsets.UTF_8));}toast("Резервная копия сохранена");}
    else if(request==RESTORE){ByteArrayOutputStream out=new ByteArrayOutputStream();try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException();byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>5_000_000)throw new IOException("Слишком большой файл");out.write(buf,0,n);}}
-    int count=TaskStore.restore(this,new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8)));showMain();toast("Восстановлено задач: "+count);boolean hasReminder=false;for(TaskStore.Task t:TaskStore.load(this))if(!t.done&&!t.notified&&t.due>0)hasReminder=true;if(hasReminder)requestNotificationIfNeeded();
+    int count=TaskStore.restore(this,new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8)));showMain();toast("Восстановлено задач: "+count);boolean hasReminder=false;for(TaskStore.Task t:TaskStore.load(this))if(!t.done&&!t.notified&&t.hasReminder())hasReminder=true;if(hasReminder)requestNotificationIfNeeded();
    }
   }catch(Exception e){toast(request==RESTORE?"Не удалось восстановить: проверь файл":"Не удалось сохранить копию");}
  }

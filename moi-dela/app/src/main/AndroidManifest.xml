@@ -9,6 +9,9 @@
  <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
  <uses-permission android:name="android.permission.WAKE_LOCK"/>
  <uses-permission android:name="android.permission.VIBRATE"/>
+ <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+ <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+ <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>
  <queries>
   <intent><action android:name="android.speech.RecognitionService"/></intent>
   <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH"/></intent>
@@ -17,6 +20,8 @@
   <activity android:name=".MainActivity" android:exported="true">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>
+  <activity android:name=".PlacePickerActivity" android:exported="false"/>
+  <receiver android:name=".PlaceReminder" android:exported="false"/>
   <activity android:name=".ShoppingActivity" android:exported="false"/>
   <activity android:name=".AlarmActivity" android:exported="false" android:showWhenLocked="true" android:turnScreenOn="true" android:excludeFromRecents="true" android:launchMode="singleTop"/>
   <service android:name=".AlarmSoundService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>

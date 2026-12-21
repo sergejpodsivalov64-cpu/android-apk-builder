@@ -26,7 +26,7 @@ public class AlarmActivity extends Activity {
  void reschedule(TaskStore.Task t){Calendar start=Calendar.getInstance();start.add(Calendar.MINUTE,10);
   DatePickerDialog date=new DatePickerDialog(this,(d,y,m,day)->new TimePickerDialog(this,(p,h,min)->{
    Calendar c=Calendar.getInstance();c.set(y,m,day,h,min,0);c.set(Calendar.MILLISECOND,0);if(c.getTimeInMillis()<=System.currentTimeMillis()){Toast.makeText(this,"Выбери время в будущем",Toast.LENGTH_SHORT).show();return;}
-   ReminderReceiver.decide(this,id,ReminderReceiver.STOP);TaskStore.Task fresh=TaskStore.get(this,t.id);if(fresh!=null&&!fresh.done){fresh.due=c.getTimeInMillis();fresh.notified=false;TaskStore.put(this,fresh);}finish();
+   ReminderReceiver.decide(this,id,ReminderReceiver.STOP);TaskStore.Task fresh=TaskStore.get(this,t.id);if(fresh!=null&&!fresh.done){fresh.place=null;fresh.due=c.getTimeInMillis();if(fresh.repeat!=0)fresh.repeatAnchor=fresh.due;fresh.notified=false;TaskStore.put(this,fresh);}finish();
   },start.get(Calendar.HOUR_OF_DAY),start.get(Calendar.MINUTE),true).show(),start.get(Calendar.YEAR),start.get(Calendar.MONTH),start.get(Calendar.DAY_OF_MONTH));date.getDatePicker().setMinDate(System.currentTimeMillis()-1000);date.show();
  }
 }
