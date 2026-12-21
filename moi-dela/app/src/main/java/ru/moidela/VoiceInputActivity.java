@@ -30,7 +30,7 @@ public class VoiceInputActivity extends Activity {
  private Runnable timeout;
  private String diagnostic="";
  static final String DRAFT="voice_draft",DRAFT_CAT="voice_draft_category",DRAFT_DAY="voice_draft_day";
- private String appVersion(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "7.2";}}
+ private String appVersion(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "7.3";}}
  private SharedPreferences prefs(){return TaskStore.prefs(this);}
  private int dp(float x){return (int)(getResources().getDisplayMetrics().density*x+.5f);}
  private GradientDrawable rounded(int c,int r){GradientDrawable b=new GradientDrawable();b.setColor(c);b.setCornerRadius(dp(r));return b;}

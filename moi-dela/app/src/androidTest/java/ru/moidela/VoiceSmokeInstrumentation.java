@@ -27,6 +27,17 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
   if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int j=0;j<g.getChildCount();j++)if(containsText(g.getChildAt(j),value))return true;}
   return false;
  }
+ private View exactText(View v,String value){
+  if(v instanceof TextView&&value.contentEquals(((TextView)v).getText()))return v;
+  if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int j=0;j<g.getChildCount();j++){View match=exactText(g.getChildAt(j),value);if(match!=null)return match;}}
+  return null;
+ }
+ private View described(View v,String desc){
+  if(desc.contentEquals(v.getContentDescription()==null?"":v.getContentDescription()))return v;
+  if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int j=0;j<g.getChildCount();j++){View match=described(g.getChildAt(j),desc);if(match!=null)return match;}}
+  return null;
+ }
+ private static boolean hasId(java.util.List<TaskStore.Task> list,String id){for(TaskStore.Task t:list)if(t.id.equals(id))return true;return false;}
  private static void dateTest(long now,String command,String title,int y,int m,int d,int h,int min){
   java.util.ArrayList<TaskStore.Task> tasks=VoiceParser.parseAt(command,TaskStore.WORK,now);
   require(tasks.size()==1,"single parsed task "+command);TaskStore.Task task=tasks.get(0);
@@ -74,7 +85,7 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
     require(containsText(a.getWindow().getDecorView(),"Задача: Передать показания"),"monthly preview exact title");
     require(containsText(a.getWindow().getDecorView(),"в 18:00"),"monthly preview exact time");
     require(containsText(a.getWindow().getDecorView(),"Повтор: Каждый месяц"),"monthly preview rule");
-    require(containsText(a.getWindow().getDecorView(),"v7.2"),"visible app version");
+    require(containsText(a.getWindow().getDecorView(),"v7.3"),"visible app version");
     e.setText("Напомни каждый месяц пятнадцатого числа в 25:00 передать показания");
     require(!findSave(a.getWindow().getDecorView()).isEnabled(),"invalid explicit time blocks save");
     e.setText("Напомни каждый месяц\nПятнадцатого числа в 18:00\nпередачу показаний");
@@ -149,6 +160,47 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
    SmartCommand sub=SmartCommand.parse("Добавь подзадачу взять кабель к задаче Повторяемый тест",TaskStore.load(c),now);require(sub!=null&&sub.valid(),"subtask voice command");ui(()->sub.apply(c));require(TaskStore.get(c,recurring.id).subtasks.size()==2,"voice checklist persisted");
    SmartCommand move=SmartCommand.parse("Перенеси Повторяемый тест на завтра в десять",TaskStore.load(c),System.currentTimeMillis());require(move!=null&&move.valid(),"move voice command");ui(()->move.apply(c));require(TaskStore.get(c,recurring.id).due==move.due,"voice move persisted");
    SmartCommand missing=SmartCommand.parse("Перенеси несуществующую задачу на завтра",TaskStore.load(c),now);require(missing!=null&&!missing.valid(),"missing task safe");
+   stage("repeat separation and protected completion");
+   long current=System.currentTimeMillis();java.util.Calendar nextDay=CalendarData.day(current);nextDay.add(java.util.Calendar.DATE,1);nextDay.set(java.util.Calendar.HOUR_OF_DAY,18);
+   TaskStore.Task later=new TaskStore.Task();later.text="Постоянное дело завтра";later.due=nextDay.getTimeInMillis();later.repeat=RepeatRule.MONTHLY;later.repeatAnchor=later.due;
+   TaskStore.Task todayRepeat=new TaskStore.Task();todayRepeat.text="Повтор на сегодня";todayRepeat.due=CalendarData.day(current).getTimeInMillis()+9*3600000L;todayRepeat.repeat=RepeatRule.DAILY;todayRepeat.repeatAnchor=todayRepeat.due;todayRepeat.notified=true;
+   TaskStore.Task ordinary=new TaskStore.Task();ordinary.text="Обычное будущее дело";ordinary.due=later.due;
+   ui(()->TaskStore.upsert(c,java.util.Arrays.asList(later,todayRepeat,ordinary)));
+   require(!hasId(TaskStore.activeVisible(c,"Все",current),later.id),"future repeat hidden");
+   require(hasId(TaskStore.activeVisible(c,"Все",current),todayRepeat.id),"today repeat visible");
+   require(hasId(TaskStore.activeVisible(c,"Все",current),ordinary.id),"ordinary future task remains visible");
+   require(hasId(TaskStore.repeatingVisible(c,"Все"),later.id),"future repeat in repeat section");
+   require(hasId(TaskStore.activeVisible(c,"Все",later.due),later.id),"future repeat appears on due date");
+   java.util.List<TaskStore.Task> allTasks=TaskStore.visible(c,false,"Все");
+   require(!hasId(TaskWidget.tasksForDay(allTasks,"",current),later.id),"default widget hides future repeat");
+   require(hasId(TaskWidget.tasksForDay(allTasks,CalendarData.key(later.due),current),later.id),"future date still on calendar");
+   ui(()->{
+    require(!TaskStore.completeFromList(c,later.id,later.due),"future repeat completion blocked");
+    new WidgetActionReceiver().onReceive(c,new Intent("ru.moidela.DONE").putExtra("id",later.id).putExtra("due",later.due));
+   });
+   require(TaskStore.get(c,later.id).due==later.due&&!TaskStore.get(c,later.id).done,"stale widget preserves future reminder");
+   Activity home=startActivitySync(new Intent(c,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));waitForIdleSync();
+   ui(()->{
+    View root=home.getWindow().getDecorView();
+    require(exactText(root,later.text)==null,"future repeat not in active list");
+    require(exactText(root,todayRepeat.text)!=null,"today repeat in active list");
+    require(described(root,"Выполнить: "+todayRepeat.text)!=null,"today repeat checkbox");
+    View repeatTab=exactText(root,"Повторные");require(repeatTab!=null,"repeating tab");
+    repeatTab.performClick();
+    require(exactText(root,later.text)!=null,"future repeat shown in repeating tab");
+    require(exactText(root,ordinary.text)==null,"ordinary task not in repeating tab");
+    require(described(root,"Выполнить: "+later.text)==null,"no checkbox on future repeat");
+    require(described(root,"Выполнить: "+todayRepeat.text)==null,"repeat section is schedule-only");
+    exactText(root,"Активные").performClick();
+    require(exactText(root,later.text)==null,"switch back hides future repeat");
+    described(root,"Выполнить: "+todayRepeat.text).performClick();
+   });waitForIdleSync();
+   require(TaskStore.get(c,todayRepeat.id).due==todayRepeat.due,"main tap needs confirmation");
+   ui(()->{home.finish();require(TaskStore.completeFromList(c,todayRepeat.id,todayRepeat.due),"authorized today completion");});
+   TaskStore.Task nextToday=TaskStore.get(c,todayRepeat.id);require(nextToday.due>todayRepeat.due&&!nextToday.done,"next occurrence preserved");
+   require(!hasId(TaskStore.activeVisible(c,"Все",current),todayRepeat.id),"completed recurring task hidden until next date");
+   ui(()->require(!TaskStore.completeFromList(c,todayRepeat.id,todayRepeat.due),"stale occurrence cannot skip next"));
+   waitForIdleSync();
    stage("location registration, saved configuration and entering event");
    require(PlaceReminder.ready(c),"location permissions");
    TaskStore.Task near=new TaskStore.Task();near.text="Зайти в магазин";near.place=new PlaceReminder.Place("Тестовая точка",55.75,37.62,200);
@@ -160,7 +212,7 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
    require(placeActive[0],"synthetic location entry starts reminder");
    ui(()->ReminderReceiver.decide(c,near.id,ReminderReceiver.STOP));require(TaskStore.get(c,near.id).notified,"location acknowledgement stored");
    ui(()->placeScreen.finish());waitForIdleSync();
-   stage("all 7.2 smoke checks passed");
+   stage("all 7.3 smoke checks passed");
    results.putString("stream","\nVOICE_WIDGET_SMOKE_PASS\n");finish(Activity.RESULT_OK,results);
   }catch(Throwable e){android.util.Log.e("MoiDelaSmoke","FAILED",e);results.putString("stream","\nVOICE_WIDGET_SMOKE_FAIL: "+android.util.Log.getStackTraceString(e)+"\n");finish(Activity.RESULT_CANCELED,results);}
  }

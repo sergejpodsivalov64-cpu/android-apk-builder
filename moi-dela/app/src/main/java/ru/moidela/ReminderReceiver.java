@@ -47,6 +47,7 @@ public class ReminderReceiver extends BroadcastReceiver {
   if(!REMIND.equals(a)){reschedule(c);TaskStore.refresh(c);return;}
   TaskStore.Task t=TaskStore.get(c,id);if(t==null||t.done||t.due==0||t.notified)return;
   if(t.due>System.currentTimeMillis()+1000){schedule(c,t);return;}
+  if(t.repeat!=RepeatRule.NONE)TaskStore.refresh(c);
   ring(c,t);
  }
  static void ring(Context c,TaskStore.Task t){

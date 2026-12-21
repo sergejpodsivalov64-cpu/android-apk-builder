@@ -25,7 +25,17 @@ public class MainActivity extends Activity {
  private LinearLayout root,list,categoryBar,tabBar;
  private TextView summary, shoppingLink;
  private String filter="Все";
- private boolean archive=false, dark=false, permissionPending=false;
+ private static final int ACTIVE=0, REPEATING=1, ARCHIVE=2;
+ private int section=ACTIVE;
+ private boolean dark=false, permissionPending=false;
+ private final Handler dayHandler=new Handler(Looper.getMainLooper());
+ private final Runnable dayRefresh=new Runnable(){public void run(){if(!quickMode()&&list!=null){refresh();scheduleDayRefresh();}}};
+ private void scheduleDayRefresh(){
+  dayHandler.removeCallbacks(dayRefresh);
+  Calendar tomorrow=CalendarData.day(System.currentTimeMillis());tomorrow.add(Calendar.DATE,1);
+  dayHandler.postDelayed(dayRefresh,Math.max(1000,tomorrow.getTimeInMillis()-System.currentTimeMillis()+1000));
+ }
+ @Override protected void onPause(){super.onPause();dayHandler.removeCallbacks(dayRefresh);}
  private int bg,fg,muted,card;
  private boolean lastNotificationAllowed=false, lastExactAllowed=false;
  private String selectedDay="";
@@ -39,6 +49,7 @@ public class MainActivity extends Activity {
   super.onCreate(b);ReminderReceiver.channel(this);lastNotificationAllowed=ReminderReceiver.allowed(this);lastExactAllowed=Build.VERSION.SDK_INT<31||getSystemService(AlarmManager.class).canScheduleExactAlarms();colors();
   if(quickMode()){openQuick(getIntent());return;}
   if(getIntent().getBooleanExtra("voice",false)){startActivity(new Intent(this,VoiceInputActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));finish();return;}
+  if(b!=null){section=b.getInt("section",ACTIVE);filter=b.getString("filter","Все");}
   showMain();ReminderReceiver.reschedule(this);
  }
  @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);if(quickMode())openQuick(i);}
@@ -67,7 +78,8 @@ public class MainActivity extends Activity {
    .setPositiveButton("Закрыть",(x,w)->finishQuick()).setNeutralButton("Добавить дело",(x,w)->editTask(null)).create();
   d.setOnCancelListener(x->finishQuick());d.show();
  }
- @Override protected void onResume(){super.onResume();boolean now=ReminderReceiver.allowed(this);boolean exact=Build.VERSION.SDK_INT<31||getSystemService(AlarmManager.class).canScheduleExactAlarms();if((now&&!lastNotificationAllowed)||(exact&&!lastExactAllowed))ReminderReceiver.reschedule(this);lastNotificationAllowed=now;lastExactAllowed=exact;PlaceReminder.syncAll(this);if(!quickMode()&&list!=null)refresh();}
+ @Override protected void onResume(){super.onResume();boolean now=ReminderReceiver.allowed(this);boolean exact=Build.VERSION.SDK_INT<31||getSystemService(AlarmManager.class).canScheduleExactAlarms();if((now&&!lastNotificationAllowed)||(exact&&!lastExactAllowed))ReminderReceiver.reschedule(this);lastNotificationAllowed=now;lastExactAllowed=exact;PlaceReminder.syncAll(this);if(!quickMode()&&list!=null){refresh();scheduleDayRefresh();}}
+ @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putInt("section",section);b.putString("filter",filter);}
  private void toast(String message){Toast.makeText(this,message,Toast.LENGTH_SHORT).show();}
  private GradientDrawable rounded(int c,float radius){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(radius));return d;}
  private LinearLayout vertical(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
@@ -99,9 +111,10 @@ public class MainActivity extends Activity {
   refresh();
  }
  private void drawTabs(){
-  tabBar.removeAllViews();String[] tabs={"Активные","Архив"};for(int i=0;i<2;i++){
-   final boolean a=i==1;boolean selected=archive==a;
-   TextView t=action(tabs[i],selected?BLUE:card,selected?Color.WHITE:muted,v->{archive=a;refresh();});
+  tabBar.removeAllViews();String[] tabs={"Активные","Повторные","Архив"};for(int i=0;i<tabs.length;i++){
+   final int choice=i;boolean selected=section==choice;
+   TextView t=action(tabs[i],selected?BLUE:card,selected?Color.WHITE:muted,v->{section=choice;refresh();});
+   t.setTextSize(13);t.setPadding(dp(4),dp(8),dp(4),dp(8));t.setSingleLine(true);
    LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(43),1);if(i>0)p.leftMargin=dp(7);tabBar.addView(t,p);
   }
   categoryBar.removeAllViews();String[] cats={"Все",TaskStore.WORK,TaskStore.PERSONAL};for(String c:cats){
@@ -112,24 +125,31 @@ public class MainActivity extends Activity {
  }
  private void refresh(){
   if(list==null)return;if(shoppingLink!=null)shoppingLink.setText("🛒  Список покупок  •  "+ShoppingStore.remaining(this));drawTabs();list.removeAllViews();ArrayList<TaskStore.Task> all=TaskStore.load(this);int open=0,work=0,personal=0;
-  for(TaskStore.Task t:all)if(!t.done){open++;if(TaskStore.WORK.equals(t.category))work++;else personal++;}
-  summary.setText("Осталось: "+open+"  •  Работа: "+work+"  •  Личное: "+personal);
-  ArrayList<TaskStore.Task> shown=TaskStore.visible(this,archive,filter);
+  long now=System.currentTimeMillis();boolean archive=section==ARCHIVE, repeating=section==REPEATING;
+  for(TaskStore.Task t:all)if(repeating?!t.done&&t.repeat!=RepeatRule.NONE:TaskStore.activeOn(t,now)){open++;if(TaskStore.WORK.equals(t.category))work++;else personal++;}
+  summary.setText((repeating?"Повторных: ":"Осталось: ")+open+"  •  Работа: "+work+"  •  Личное: "+personal);
+  ArrayList<TaskStore.Task> shown=archive?TaskStore.visible(this,true,filter):repeating?TaskStore.repeatingVisible(this,filter):TaskStore.activeVisible(this,filter,now);
+  if(repeating){
+   TextView hint=text("Повторные дела появляются в активных в день напоминания. Здесь можно изменить расписание.",13,muted);
+   hint.setPadding(dp(3),dp(2),dp(3),dp(12));list.addView(hint);
+  }
   if(shown.isEmpty()){
-   TextView empty=text(archive?"Архив пуст":"Здесь пока нет дел",17,muted);empty.setGravity(Gravity.CENTER);empty.setPadding(0,dp(32),0,dp(32));list.addView(empty);return;
+   TextView empty=text(archive?"Архив пуст":repeating?"Нет повторных задач":"Здесь пока нет дел",17,muted);empty.setGravity(Gravity.CENTER);empty.setPadding(0,dp(32),0,dp(32));list.addView(empty);return;
   }
   for(TaskStore.Task t:shown){
    LinearLayout row=horizontal();row.setBackground(rounded(card,15));row.setPadding(dp(10),dp(10),dp(12),dp(10));
-   if(!archive){
+   if(!archive&&!repeating){
     TextView check=text("□",27,BLUE);check.setGravity(Gravity.CENTER);check.setContentDescription("Выполнить: "+t.text);
-    check.setOnClickListener(v->{TaskStore.complete(this,t.id,true);refresh();toast("Дело выполнено");});row.addView(check,new LinearLayout.LayoutParams(dp(43),dp(48)));
+    check.setOnClickListener(v->completeInList(t));row.addView(check,new LinearLayout.LayoutParams(dp(43),dp(48)));
+   }else if(repeating){
+    TextView loop=text("↻",24,BLUE);loop.setGravity(Gravity.CENTER);loop.setContentDescription("Повторная задача");row.addView(loop,new LinearLayout.LayoutParams(dp(43),dp(48)));
    }
    LinearLayout detail=vertical();detail.setPadding(dp(6),0,dp(6),0);
    TextView title=text(t.text,Math.max(14,Math.min(24,prefs().getInt("size",18))),fg);title.setTypeface(null,Typeface.BOLD);
    if(archive)title.setPaintFlags(title.getPaintFlags()|android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
    detail.addView(title);
    String meta=t.category+(t.priority==2?"  •  Срочно":t.priority==1?"  •  Важно":"");
-   if(t.due>0)meta+="  •  "+format(t.due);
+   if(t.due>0)meta+="  •  "+(repeating?"Следующее: ":"")+format(t.due);
    if(t.repeat!=0)meta+="  •  ↻ "+RepeatRule.label(t.repeat);
    if(!t.subtasks.isEmpty())meta+="  •  "+t.subDone()+"/"+t.subtasks.size()+" пунктов";
    if(t.place!=null)meta+="  •  📍 "+t.place.display()+(t.notified?" (сигнал завершён)":PlaceReminder.ready(this)&&PlaceReminder.enabled(this)?"":" ("+PlaceReminder.status(this)+")");
@@ -140,6 +160,14 @@ public class MainActivity extends Activity {
    more.setOnClickListener(v->{if(archive){TaskStore.complete(this,t.id,false);refresh();toast("Задача восстановлена");}else editTask(t);});row.addView(more,new LinearLayout.LayoutParams(dp(36),dp(45)));
    LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(9);list.addView(row,p);
   }
+ }
+ private void completeInList(TaskStore.Task t){
+  Runnable finish=()->{boolean done=TaskStore.completeFromList(this,t.id,t.due);refresh();toast(done?"Дело выполнено":"Задача уже перенесена или недоступна");};
+  if(t.repeat==RepeatRule.NONE){finish.run();return;}
+  if(TaskStore.futureRepeat(t,System.currentTimeMillis())){refresh();toast("Повторное дело ещё не наступило");return;}
+  new AlertDialog.Builder(this).setTitle("Выполнить этот повтор?")
+   .setMessage(t.text+"\nСледующая дата будет назначена автоматически.")
+   .setNegativeButton("Отмена",null).setPositiveButton("Выполнить",(d,w)->finish.run()).show();
  }
  private String format(long ms){return new SimpleDateFormat("dd.MM.yyyy 'в' HH:mm",new Locale("ru","RU")).format(new Date(ms));}
  private String defaultCategory(){return TaskStore.WORK.equals(filter)||TaskStore.PERSONAL.equals(filter)?filter:prefs().getString("defaultCategory",TaskStore.WORK);}

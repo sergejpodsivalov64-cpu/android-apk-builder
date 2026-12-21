@@ -92,6 +92,26 @@ final class TaskStore {
  }
  static synchronized void delivered(Context c,String id){Task t=get(c,id);if(t==null)return;t.notified=true;ArrayList<Task>a=load(c);for(int i=0;i<a.size();i++)if(a.get(i).id.equals(id)){a.set(i,t);break;}write(c,a);}
  static void refresh(Context c){AppWidgetManager m=AppWidgetManager.getInstance(c);new TaskWidget().onUpdate(c,m,m.getAppWidgetIds(new ComponentName(c,TaskWidget.class)));}
+ // Future occurrences stay in the repeating section and calendar, not the action list.
+ static boolean futureRepeat(Task t,long now){
+  if(t.repeat==RepeatRule.NONE||t.due<=0)return false;
+  Calendar today=CalendarData.day(now);today.add(Calendar.DATE,1);
+  return t.due>=today.getTimeInMillis();
+ }
+ static boolean activeOn(Task t,long now){return !t.done&&!futureRepeat(t,now);}
+ static ArrayList<Task> activeVisible(Context c,String category,long now){
+  ArrayList<Task> tasks=visible(c,false,category);tasks.removeIf(t->!activeOn(t,now));return tasks;
+ }
+ static ArrayList<Task> repeatingVisible(Context c,String category){
+  ArrayList<Task> tasks=visible(c,false,category);tasks.removeIf(t->t.repeat==RepeatRule.NONE);return tasks;
+ }
+ // Protect against stale widget rows and taps just after the occurrence advances.
+ static synchronized boolean completeFromList(Context c,String id,long expectedDue){
+  Task t=get(c,id);
+  if(t==null||t.done||!activeOn(t,System.currentTimeMillis()))return false;
+  if(t.repeat!=RepeatRule.NONE&&expectedDue!=t.due)return false;
+  complete(c,id,true);return true;
+ }
  static ArrayList<Task> visible(Context c,boolean archive,String category){
   ArrayList<Task> out=new ArrayList<>();for(Task t:load(c))if(t.done==archive&&("Все".equals(category)||category.equals(t.category)))out.add(t);
   out.sort((a,b)->{

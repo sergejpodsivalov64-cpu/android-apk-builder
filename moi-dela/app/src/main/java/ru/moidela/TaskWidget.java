@@ -26,6 +26,11 @@ public class TaskWidget extends AppWidgetProvider {
   {R.drawable.widget_bg_2_0,R.drawable.widget_bg_2_1,R.drawable.widget_bg_2_2,R.drawable.widget_bg_2_3},
   {R.drawable.widget_bg_3_0,R.drawable.widget_bg_3_1,R.drawable.widget_bg_3_2,R.drawable.widget_bg_3_3}
  };
+ static ArrayList<TaskStore.Task> tasksForDay(List<TaskStore.Task> allTasks,String chosen,long now){
+  ArrayList<TaskStore.Task> tasks=new ArrayList<>();
+  for(TaskStore.Task t:allTasks)if(chosen.isEmpty()?TaskStore.activeOn(t,now):!t.done&&t.due>0&&chosen.equals(CalendarData.key(t.due)))tasks.add(t);
+  return tasks;
+ }
  private PendingIntent quick(Context c,String kind,String taskId,String date,int wid){
   Intent i=new Intent(c,"voice".equals(kind)?VoiceInputActivity.class:QuickVoiceActivity.class).setData(Uri.parse("moidela://"+kind+"/"+wid+"/"+(taskId==null?"-":Uri.encode(taskId))+"/"+(date==null?"-":date))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP);
   if("voice".equals(kind))i.putExtra("autoDictate",true);if("manual".equals(kind))i.putExtra("manual",true);if(taskId!=null)i.putExtra("editId",taskId);
@@ -53,7 +58,7 @@ public class TaskWidget extends AppWidgetProvider {
   int color=Math.max(0,Math.min(3,p.getInt("widgetColor",0))),alpha=Math.max(0,Math.min(3,p.getInt("opacity",3)));
   int fg=color==3?0xff15243b:Color.WHITE,muted=color==3?0xff53657d:0xffbbcae0,marked=color==3?0xff2759be:0xff96c2ff;
   int size=Math.max(14,Math.min(24,p.getInt("size",18)));
-  String today=CalendarData.key(System.currentTimeMillis());
+  long now=System.currentTimeMillis();String today=CalendarData.key(now);
   HashSet<String> dueDays=new HashSet<>();for(TaskStore.Task t:allTasks)if(t.due>0)dueDays.add(CalendarData.key(t.due));
   for(int id:ids){
    RemoteViews v=new RemoteViews(c.getPackageName(),R.layout.widget);
@@ -89,8 +94,7 @@ public class TaskWidget extends AppWidgetProvider {
     v.setInt(DAYS[j],"setBackgroundResource",selected?R.drawable.calendar_selected:isToday?R.drawable.calendar_today:0);
     v.setOnClickPendingIntent(DAYS[j],action(c,"DAY",id,key));d.add(Calendar.DATE,1);
    }
-   ArrayList<TaskStore.Task> tasks=new ArrayList<>();
-   for(TaskStore.Task t:allTasks)if(chosen.isEmpty()||t.due>0&&chosen.equals(CalendarData.key(t.due)))tasks.add(t);
+   ArrayList<TaskStore.Task> tasks=tasksForDay(allTasks,chosen,now);
    long selectedMs=CalendarData.date(chosen);v.setTextViewText(R.id.title,chosen.isEmpty()?("Все".equals(category)?"Мои дела":category):CalendarData.label(selectedMs));
    v.setTextViewText(R.id.count,tasks.size()+" дел");v.setTextColor(R.id.title,fg);v.setTextColor(R.id.count,muted);v.setTextColor(R.id.empty,muted);v.setTextColor(R.id.all_tasks,marked);
    v.setViewVisibility(R.id.all_tasks,chosen.isEmpty()?View.GONE:View.VISIBLE);
@@ -113,8 +117,15 @@ public class TaskWidget extends AppWidgetProvider {
     String marker=t.priority==2?"!  ":t.priority==1?"•  ":"";String time=t.due>0?(chosen.isEmpty()?CalendarData.label(t.due)+" · ":CalendarData.time(t.due)+" · "):"";
     v.setTextViewText(TEXTS[j],marker+(t.repeat!=0?"↻ ":"")+(t.place!=null?"📍 ":"")+time+t.text+(t.subtasks.isEmpty()?"":"  "+t.subDone()+"/"+t.subtasks.size()));v.setTextViewTextSize(TEXTS[j],TypedValue.COMPLEX_UNIT_SP,size);
     v.setTextColor(TEXTS[j],t.priority==2?(color==3?0xffb45309:0xfffbbf83):fg);v.setTextColor(CHECKS[j],muted);
-    Intent complete=new Intent(c,WidgetActionReceiver.class).setAction("ru.moidela.DONE").setData(Uri.parse("moidela://done/"+Uri.encode(t.id))).putExtra("id",t.id);
-    v.setOnClickPendingIntent(CHECKS[j],PendingIntent.getBroadcast(c,0,complete,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE));
+    boolean future=TaskStore.futureRepeat(t,now);
+    v.setTextViewText(CHECKS[j],future?"›":"□");
+    v.setContentDescription(CHECKS[j],future?"Редактировать повторное дело":"Отметить выполненным");
+    if(future)v.setOnClickPendingIntent(CHECKS[j],quick(c,"edit",t.id,chosen,id));
+    else{
+     // Include the occurrence in the identity so an old launcher row cannot finish a later one.
+     Intent complete=new Intent(c,WidgetActionReceiver.class).setAction("ru.moidela.DONE").setData(Uri.parse("moidela://done/"+Uri.encode(t.id)+"/"+t.due)).putExtra("id",t.id).putExtra("due",t.due);
+     v.setOnClickPendingIntent(CHECKS[j],PendingIntent.getBroadcast(c,0,complete,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE));
+    }
     v.setOnClickPendingIntent(TEXTS[j],quick(c,"edit",t.id,chosen,id));
    }
    m.updateAppWidget(id,v);
