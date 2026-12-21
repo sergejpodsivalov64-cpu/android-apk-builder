@@ -55,6 +55,10 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
    dateTest(now,"ТО двадцатого в десять","ТО",2026,12,20,10,0);
    dateTest(now,"Проверить камеры через две минуты","Проверить камеры",2026,12,18,10,2);
    dateTest(now,"Напомни каждый месяц Пятнадцатого числа в 18:00 Передать показания","Передать показания",2027,1,15,18,0);
+   dateTest(now,"Напомни каждый месяц Пятнадцатого числа в 18:00 передачу показаний","передачу показаний",2027,1,15,18,0);
+   dateTest(now,"Напомни каждый месяц\nПятнадцатого числа в 18:00\nпередачу показаний","передачу показаний",2027,1,15,18,0);
+   dateTest(now,"Напомни каждый месяц Пятнадцатого\u00a0числа\u202fв\u00a018:00 передачу показаний","передачу показаний",2027,1,15,18,0);
+   dateTest(now,"Напомни каждый месяц Пятнадцатого, числа, в 18:00 передачу показаний","передачу показаний",2027,1,15,18,0);
    dateTest(now,"Напомни каждый месяц 15-го числа в 18:00 Передать показания","Передать показания",2027,1,15,18,0);
    dateTest(now,"Напомни 15 числа каждого месяца в 18:00 Передать показания","Передать показания",2027,1,15,18,0);
    TaskStore.Task monthly=VoiceParser.parseAt("Ежемесячно пятнадцатого числа в шесть вечера Передать показания",TaskStore.PERSONAL,now).get(0);
@@ -70,6 +74,13 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
     require(containsText(a.getWindow().getDecorView(),"Задача: Передать показания"),"monthly preview exact title");
     require(containsText(a.getWindow().getDecorView(),"в 18:00"),"monthly preview exact time");
     require(containsText(a.getWindow().getDecorView(),"Повтор: Каждый месяц"),"monthly preview rule");
+    require(containsText(a.getWindow().getDecorView(),"v7.2"),"visible app version");
+    e.setText("Напомни каждый месяц пятнадцатого числа в 25:00 передать показания");
+    require(!findSave(a.getWindow().getDecorView()).isEnabled(),"invalid explicit time blocks save");
+    e.setText("Напомни каждый месяц\nПятнадцатого числа в 18:00\nпередачу показаний");
+    require(containsText(a.getWindow().getDecorView(),"Задача: передачу показаний"),"multiline title");
+    require(containsText(a.getWindow().getDecorView(),"в 18:00"),"multiline time");
+    require(findSave(a.getWindow().getDecorView()).isEnabled(),"corrected time enables save");
     e.setText("Проверить камеры");Button b=findSave(a.getWindow().getDecorView());require(b!=null,"save button");b.performClick();
    });waitForIdleSync();require(p.getString("items","").contains("Проверить камеры"),"manual task persisted");
    stage("manual task stored; voice launch");Activity v=launch();stage("voice editor launched");ui(()->{
@@ -84,8 +95,8 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
    boolean dueStored=false;for(TaskStore.Task t:TaskStore.load(c))if(t.text.equals("Позвонить Саше")&&t.due==tomorrow.getTimeInMillis())dueStored=true;
    require(dueStored,"recognized date and task persisted");
    stage("monthly user phrase saved");
-   Activity monthEditor=launch();ui(()->{findEdit(monthEditor.getWindow().getDecorView()).setText("Напомни каждый месяц Пятнадцатого числа в 18:00 Передать показания");findSave(monthEditor.getWindow().getDecorView()).performClick();});waitForIdleSync();
-   boolean storedMonthly=false;for(TaskStore.Task task:TaskStore.load(c))if(task.text.equals("Передать показания")){
+   Activity monthEditor=launch();ui(()->{findEdit(monthEditor.getWindow().getDecorView()).setText("Напомни каждый месяц\nПятнадцатого\u00a0числа в 18:00\nпередачу показаний");findSave(monthEditor.getWindow().getDecorView()).performClick();});waitForIdleSync();
+   boolean storedMonthly=false;for(TaskStore.Task task:TaskStore.load(c))if(task.text.equals("передачу показаний")){
     java.util.Calendar dueCal=java.util.Calendar.getInstance();dueCal.setTimeInMillis(task.due);
     if(task.repeat==RepeatRule.MONTHLY&&dueCal.get(java.util.Calendar.DAY_OF_MONTH)==15&&dueCal.get(java.util.Calendar.HOUR_OF_DAY)==18&&dueCal.get(java.util.Calendar.MINUTE)==0)storedMonthly=true;
    }
@@ -149,7 +160,7 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
    require(placeActive[0],"synthetic location entry starts reminder");
    ui(()->ReminderReceiver.decide(c,near.id,ReminderReceiver.STOP));require(TaskStore.get(c,near.id).notified,"location acknowledgement stored");
    ui(()->placeScreen.finish());waitForIdleSync();
-   stage("all 7.0 smoke checks passed");
+   stage("all 7.2 smoke checks passed");
    results.putString("stream","\nVOICE_WIDGET_SMOKE_PASS\n");finish(Activity.RESULT_OK,results);
   }catch(Throwable e){android.util.Log.e("MoiDelaSmoke","FAILED",e);results.putString("stream","\nVOICE_WIDGET_SMOKE_FAIL: "+android.util.Log.getStackTraceString(e)+"\n");finish(Activity.RESULT_CANCELED,results);}
  }

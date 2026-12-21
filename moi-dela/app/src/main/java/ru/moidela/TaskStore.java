@@ -15,6 +15,7 @@ final class TaskStore {
  static class Task {
   String id=UUID.randomUUID().toString(), text="", category=WORK;
   int priority=0;
+  String parseWarning=""; // transient: never written to stored tasks
   long created=System.currentTimeMillis(), due=0, doneAt=0;
   boolean done=false, notified=false;
   int repeat=RepeatRule.NONE;long repeatAnchor=0;

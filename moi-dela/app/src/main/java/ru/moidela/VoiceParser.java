@@ -16,7 +16,7 @@ final class VoiceParser {
  static final String ORD="(?:(?:двадцать|тридцать)\\s+"+ORD_ONE+"|"+ORD_ONE+"|десятого|десятое|одиннадцатого|одиннадцатое|двенадцатого|двенадцатое|тринадцатого|тринадцатое|четырнадцатого|четырнадцатое|пятнадцатого|пятнадцатое|шестнадцатого|шестнадцатое|семнадцатого|семнадцатое|восемнадцатого|восемнадцатое|девятнадцатого|девятнадцатое|двадцатого|двадцатое|тридцатого|тридцатое)";
  static final String MONTH="(января|январь|февраля|февраль|марта|март|апреля|апрель|мая|май|июня|июнь|июля|июль|августа|август|сентября|сентябрь|октября|октябрь|ноября|ноябрь|декабря|декабрь)";
  static final String WORD_BOUND="(?=$|[\\s,.:;!?—–-])";
- static final Pattern SPLIT=Pattern.compile("[;\\n]+|(?:^|\\s|[,.])(?:следующая задача|ещ[её] задача|новая задача)\\s*[:.,-]?\\s*",FLAGS);
+ static final Pattern SPLIT_HARD=Pattern.compile("[;]+|(?:^|\\s|[,.])(?:следующая задача|ещ[её] задача|новая задача)\\s*[:.,-]?\\s*",FLAGS);
  static final Pattern PREFIX=Pattern.compile("^(?:напомни(?:\\s+мне)?|напоминание)\\s*[:,]?\\s*",FLAGS);
  static final Pattern SEPARATORS=Pattern.compile("^[\\s,.:;—–-]+");
  static final Pattern DAY_REL=Pattern.compile("^через\\s+(?:("+NUM+")\\s+)?(день|дня|дней|сутки|суток)"+WORD_BOUND,FLAGS);
@@ -34,6 +34,12 @@ final class VoiceParser {
  static final String[] TENS_G={"двадцати","тридцати","сорока","пятидесяти","шестидесяти","семидесяти","восьмидесяти","девяноста"};
  static final String[] ORD_G={"","первого","второго","третьего","четвертого","пятого","шестого","седьмого","восьмого","девятого","десятого","одиннадцатого","двенадцатого","тринадцатого","четырнадцатого","пятнадцатого","шестнадцатого","семнадцатого","восемнадцатого","девятнадцатого","двадцатого"};
  static final String[] ORD_N={"","первое","второе","третье","четвертое","пятое","шестое","седьмое","восьмое","девятое","десятое","одиннадцатое","двенадцатое","тринадцатое","четырнадцатое","пятнадцатое","шестнадцатое","семнадцатое","восемнадцатое","девятнадцатое","двадцатое"};
+ // Speech engines and keyboards can emit non-breaking spaces, invisible marks or line breaks.
+ static String cleanInput(String x){
+  return x.replaceAll("[\\p{Cf}]", "").replaceAll("[\\p{Zs}\\t\\x0B\\f]+"," ").replace("\r\n","\n").replace('\r','\n').replace('\u2028','\n').replace('\u2029','\n');
+ }
+ static final Pattern DATE_WORD=Pattern.compile("^числ[ао]"+WORD_BOUND,FLAGS);
+ static final Pattern EXPLICIT_CLOCK=Pattern.compile("(?:^|\\s)(?:в|к)\\s*\\d{1,2}\\s*[:.]\\s*\\d{1,2}"+WORD_BOUND,FLAGS);
  static String norm(String x){return x==null?"":x.toLowerCase(Locale.ROOT).replace('ё','е').trim();}
  static String strip(String x){return SEPARATORS.matcher(x).replaceFirst("").trim();}
  static int number(String src){
@@ -76,13 +82,16 @@ final class VoiceParser {
  }
  static final class Schedule {long due;String rest;Schedule(long d,String s){due=d;rest=s;}}
  static Schedule schedule(String input,ZonedDateTime now){
-  String s=strip(input);if(s.isEmpty())return null;
+  String s=strip(cleanInput(input).replace('\n',' '));if(s.isEmpty())return null;
   Matcher rel=RELATIVE.matcher(s);if(rel.find()){
    String unit=norm(rel.group(2));double n=rel.group(1)==null?1:(norm(rel.group(1)).equals("полтора")||norm(rel.group(1)).equals("полторы"))?1.5:number(rel.group(1));
    long scale=unit.startsWith("полчаса")?1800000L:unit.startsWith("сек")?1000L:unit.startsWith("мин")?60000L:3600000L;
    long delta=(long)(n*scale);if(delta>0&&delta<=31L*86400000L)return new Schedule(now.toInstant().toEpochMilli()+delta,strip(s.substring(rel.end())));
   }
-  DateSpec ds=datePrefix(s);String tail=ds==null?s:strip(s.substring(ds.end));Matcher clock=CLOCK.matcher(tail);
+  DateSpec ds=datePrefix(s);String tail=ds==null?s:strip(s.substring(ds.end));
+  // Also consume a day marker separated by punctuation, e.g. "пятнадцатого, числа".
+  if(ds!=null&&ds.day>0)tail=strip(DATE_WORD.matcher(tail).replaceFirst(""));
+  Matcher clock=CLOCK.matcher(tail);
   boolean hasClock=clock.find()&&(ds!=null||norm(tail).startsWith("в ")||norm(tail).startsWith("к "));
   if(ds==null&&!hasClock)return null;
   LocalTime at=LocalTime.of(9,0);String rest=tail;
@@ -99,10 +108,42 @@ final class VoiceParser {
  static final Pattern REPEAT=Pattern.compile("^(каждый день|ежедневно|каждое утро|по будням|по рабочим дням|каждый рабочий день|каждую неделю|еженедельно|каждый месяц|каждого месяца|ежемесячно|каждый понедельник|каждый вторник|каждую среду|каждый четверг|каждую пятницу|каждую субботу|каждое воскресенье)"+WORD_BOUND,FLAGS);
  static final Pattern MONTHLY_DATE_FIRST=Pattern.compile("^(?:(?:на)\\s+)?("+ORD+"|\\d{1,2}(?:\\s*[-–]?\\s*(?:го|ого|ое|е))?)(?:\\s+числ[ао])?\\s+(?:каждого месяца|каждый месяц|ежемесячно)"+WORD_BOUND,FLAGS);
  static int repeatRule(String word){String w=norm(word);if(w.contains("будням")||w.contains("рабоч"))return RepeatRule.WEEKDAYS;if(w.contains("месяц")||w.contains("месяч"))return RepeatRule.MONTHLY;if(w.contains("недел")||w.contains("понедельник")||w.contains("вторник")||w.contains("среду")||w.contains("четверг")||w.contains("пятницу")||w.contains("субботу")||w.contains("воскресенье"))return RepeatRule.WEEKLY;return RepeatRule.DAILY;}
+ // A new line is normally a new task, except when the previous line is just
+ // a reminder prefix, recurrence, or date/time waiting for a task title.
+ static boolean waitingForTitle(String raw,ZonedDateTime now){
+  String spoken=strip(PREFIX.matcher(strip(raw)).replaceFirst(""));
+  if(spoken.isEmpty())return true;
+  Matcher d=MONTHLY_DATE_FIRST.matcher(spoken);
+  if(d.find())spoken=d.group(1)+" числа "+strip(spoken.substring(d.end()));
+  Matcher r=REPEAT.matcher(spoken);
+  if(r.find()){
+   String words=r.group(1), after=strip(spoken.substring(r.end()));
+   if(repeatRule(words)==RepeatRule.WEEKLY&&!norm(words).contains("недел"))spoken="в "+words.substring(words.lastIndexOf(' ')+1)+" "+after;
+   else spoken=after;
+  }
+  if(spoken.isEmpty())return true;
+  Schedule plan=schedule(spoken,now);
+  return plan!=null&&plan.rest.isEmpty();
+ }
+ static ArrayList<String> logicalTasks(String text,ZonedDateTime now){
+  ArrayList<String> lines=new ArrayList<>();
+  // Explicit separators always start a different task.
+  for(String block:SPLIT_HARD.split(cleanInput(text))){
+   String pending="";
+   for(String line:block.split("\n+")){
+    line=strip(line);if(line.isEmpty())continue;
+    if(pending.isEmpty())pending=line;
+    else if(waitingForTitle(pending,now)&&!PREFIX.matcher(line).find()&&!REPEAT.matcher(line).find())pending+=" "+line;
+    else{lines.add(pending);pending=line;}
+   }
+   if(!pending.isEmpty())lines.add(pending);
+  }
+  return lines;
+ }
  static ArrayList<TaskStore.Task> parse(String text,String defaultCategory){return parseAt(text,defaultCategory,System.currentTimeMillis());}
  static ArrayList<TaskStore.Task> parseAt(String text,String defaultCategory,long nowMillis){
   ZonedDateTime now=Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault());ArrayList<TaskStore.Task> out=new ArrayList<>();
-  for(String raw:SPLIT.split(text)){String s=strip(raw);if(s.isEmpty())continue;TaskStore.Task t=new TaskStore.Task();t.category=defaultCategory;
+  for(String raw:logicalTasks(text,now)){String s=strip(raw);if(s.isEmpty())continue;TaskStore.Task t=new TaskStore.Task();t.category=defaultCategory;
    boolean changed=true;while(changed){changed=false;String low=norm(s);
     String[] prefixes={"срочно","важно","работа","личное"};for(String p:prefixes)if(low.startsWith(p+" ")||low.startsWith(p+":")||low.startsWith(p+",")){
      if(p.equals("срочно"))t.priority=2;else if(p.equals("важно"))t.priority=1;else t.category=p.equals("работа")?TaskStore.WORK:TaskStore.PERSONAL;
@@ -124,7 +165,12 @@ final class VoiceParser {
     Matcher boundary=Pattern.compile("\\s+").matcher(spoken);while(boundary.find()){int pos=boundary.end();Schedule suffix=schedule(spoken.substring(pos),now);if(suffix!=null&&suffix.rest.replaceAll("[.!?.,;\\s]","").isEmpty()){
      String task=spoken.substring(0,boundary.start()).trim();if(!task.isEmpty()){t.due=suffix.due;s=task;break;}}}
    }
-   if(t.repeat!=0){
+   boolean explicitReminder=PREFIX.matcher(strip(raw)).find()||t.repeat!=0;
+   if(explicitReminder&&EXPLICIT_CLOCK.matcher(s).find()){
+    t.parseWarning="Время не удалось разобрать. Уточни его, например: в 18:00.";
+    t.due=0;
+   }
+   if(t.repeat!=0&&t.parseWarning.isEmpty()){
     t.due=RepeatRule.first(t.due,nowMillis,t.repeat);t.repeatAnchor=t.due;
    }
    if(!s.isEmpty()){t.text=s;out.add(t);}

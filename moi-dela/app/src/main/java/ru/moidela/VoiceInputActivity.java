@@ -30,6 +30,7 @@ public class VoiceInputActivity extends Activity {
  private Runnable timeout;
  private String diagnostic="";
  static final String DRAFT="voice_draft",DRAFT_CAT="voice_draft_category",DRAFT_DAY="voice_draft_day";
+ private String appVersion(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "7.2";}}
  private SharedPreferences prefs(){return TaskStore.prefs(this);}
  private int dp(float x){return (int)(getResources().getDisplayMetrics().density*x+.5f);}
  private GradientDrawable rounded(int c,int r){GradientDrawable b=new GradientDrawable();b.setColor(c);b.setCornerRadius(dp(r));return b;}
@@ -48,7 +49,7 @@ public class VoiceInputActivity extends Activity {
  private void build(String draft,boolean auto){
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(20),dp(17),dp(20),dp(15));root.setBackground(rounded(Color.WHITE,19));
   TextView title=text("Новая задача",23,FG);title.setTypeface(null,Typeface.BOLD);root.addView(title);
-  String meta=category;long selected=CalendarData.date(selectedDay);if(selected>0)meta+=" · "+CalendarData.label(selected);TextView subtitle=text(meta,13,0xff61718a);subtitle.setPadding(0,dp(3),0,dp(8));root.addView(subtitle);
+  String meta=category+" · v"+appVersion();long selected=CalendarData.date(selectedDay);if(selected>0)meta+=" · "+CalendarData.label(selected);TextView subtitle=text(meta,13,0xff61718a);subtitle.setPadding(0,dp(3),0,dp(8));root.addView(subtitle);
   input=new EditText(this);input.setId(View.generateViewId());input.setTextSize(18);input.setTextColor(FG);input.setHint("Текст задачи");input.setHintTextColor(0xff8794a8);
   input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
   input.setMinLines(2);input.setMaxLines(5);input.setGravity(Gravity.TOP|Gravity.START);
@@ -61,7 +62,7 @@ public class VoiceInputActivity extends Activity {
   voice=button("Встроенный микрофон");voice.setOnClickListener(v->{if(recording)stopListening();else startWithPermission();});row.addView(voice,new LinearLayout.LayoutParams(0,-2,1));
   Button keyboard=button("Клавиатура");keyboard.setOnClickListener(v->{stopCapture();showKeyboard();message("Используй микрофон на клавиатуре.");});row.addView(keyboard,new LinearLayout.LayoutParams(0,-2,1));
   save=button("Сохранить задачу");save.setTextColor(Color.WHITE);save.setBackgroundTintList(android.content.res.ColorStateList.valueOf(BLUE));save.setOnClickListener(v->saveTask());root.addView(save,new LinearLayout.LayoutParams(-1,dp(54)));
-  Button examples=button("Примеры голосовых команд");examples.setTextSize(13);examples.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Что можно сказать").setMessage("Напомни двадцатого в 10 про ТО\n\nКаждый день в 9 проверить заявки\n\nДобавь в список покупок молоко и хлеб\n\nПеренеси ТО на завтра в десять\n\nВыполни задачу ТО\n\nДобавь подзадачу взять ключи к задаче монтаж").setPositiveButton("Понятно",null).show());root.addView(examples,new LinearLayout.LayoutParams(-1,-2));
+  Button examples=button("Примеры голосовых команд");examples.setTextSize(13);examples.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Что можно сказать").setMessage("Напомни двадцатого в 10 про ТО\n\nНапомни каждый месяц пятнадцатого числа в 18:00 передать показания\n\nКаждый день в 9 проверить заявки\n\nДобавь в список покупок молоко и хлеб\n\nПеренеси ТО на завтра в десять\n\nВыполни задачу ТО\n\nДобавь подзадачу взять ключи к задаче монтаж").setPositiveButton("Понятно",null).show());root.addView(examples,new LinearLayout.LayoutParams(-1,-2));
   Button close=button("Закрыть");close.setOnClickListener(v->{persistDraft();finish();});root.addView(close,new LinearLayout.LayoutParams(-1,-2));
   Button clear=button("Очистить черновик");clear.setTextSize(13);clear.setOnClickListener(v->{stopCapture();input.setText("");message("Черновик очищен.");});root.addView(clear,new LinearLayout.LayoutParams(-1,-2));
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.addView(root);setContentView(scroll);
@@ -83,7 +84,7 @@ public class VoiceInputActivity extends Activity {
   ArrayList<TaskStore.Task> tasks;
   try{tasks=VoiceParser.parse(content,category);}
   catch(RuntimeException|LinkageError e){tasks=new ArrayList<>();TaskStore.Task literal=new TaskStore.Task();literal.text=content;literal.category=category;tasks.add(literal);}
-  long due=defaultDue();for(TaskStore.Task t:tasks)if(t.due==0&&due>0)t.due=due;
+  long due=defaultDue();for(TaskStore.Task t:tasks)if(t.due==0&&due>0&&t.parseWarning.isEmpty())t.due=due;
   return tasks;
  }
  private void updatePreview(){
@@ -93,16 +94,19 @@ public class VoiceInputActivity extends Activity {
   SmartCommand command=SmartCommand.parse(content,TaskStore.load(this),System.currentTimeMillis());
   if(command!=null){save.setText("Выполнить команду");save.setEnabled(command.valid());reminderPreview.setText(command.preview());reminderPreview.setTextColor(command.valid()?FG:0xff8a4c13);reminderPreview.setBackground(rounded(command.valid()?0xffedf3ff:0xfffff3df,12));return;}
   save.setText("Сохранить задачу");save.setEnabled(true);
-  ArrayList<TaskStore.Task> tasks=parsedTasks(content);StringBuilder details=new StringBuilder();boolean warning=false;
+  ArrayList<TaskStore.Task> tasks=parsedTasks(content);StringBuilder details=new StringBuilder();boolean warning=false,blocked=false;
   java.text.SimpleDateFormat dateFormat=new java.text.SimpleDateFormat("EEEE, dd.MM.yyyy 'в' HH:mm",new Locale("ru","RU"));
   for(int j=0;j<Math.min(3,tasks.size());j++){
    TaskStore.Task t=tasks.get(j);if(j>0)details.append("\n\n");
    details.append("Задача: ").append(t.text);
-   if(t.due>0){details.append("\nНапоминание: ").append(dateFormat.format(new Date(t.due)));if(t.due<=System.currentTimeMillis()){details.append(" (время прошло)");warning=true;}}
+   if(!t.parseWarning.isEmpty()){details.append("\n").append(t.parseWarning);warning=true;blocked=true;}
+   else if(t.due>0){details.append("\nНапоминание: ").append(dateFormat.format(new Date(t.due)));if(t.due<=System.currentTimeMillis()){details.append(" (время прошло)");warning=true;}}
    else if(content.toLowerCase(Locale.ROOT).contains("напомни")){details.append("\nДата не распознана — уточни число и время.");warning=true;}
    else details.append("\nБез напоминания");
    if(t.repeat!=0)details.append("\nПовтор: ").append(RepeatRule.label(t.repeat));
   }
+  for(TaskStore.Task t:tasks)if(!t.parseWarning.isEmpty())blocked=true;
+  save.setEnabled(!blocked&&!tasks.isEmpty());
   if(tasks.size()>3)details.append("\nИ ещё задач: ").append(tasks.size()-3);
   if(tasks.isEmpty()){details.append("Не удалось выделить задачу. Уточни текст.");warning=true;}
   reminderPreview.setText(details.toString());reminderPreview.setTextColor(warning?0xff8a4c13:FG);
@@ -119,6 +123,7 @@ public class VoiceInputActivity extends Activity {
    if(needsNotification&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){permissionPending=true;requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},NOTIFY);}else finish();return;
   }
   ArrayList<TaskStore.Task> tasks=parsedTasks(content);if(tasks.isEmpty()){input.setError("Не удалось выделить задачу");return;}
+  for(TaskStore.Task t:tasks)if(!t.parseWarning.isEmpty()){message(t.parseWarning);return;}
   save.setEnabled(false);message("Сохраняю задачу…");
   try{
    TaskStore.upsert(this,tasks);
