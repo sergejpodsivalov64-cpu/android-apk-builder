@@ -54,11 +54,22 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
    dateTest(now,"5-го в 10 купить ключи","купить ключи",2027,1,5,10,0);
    dateTest(now,"ТО двадцатого в десять","ТО",2026,12,20,10,0);
    dateTest(now,"Проверить камеры через две минуты","Проверить камеры",2026,12,18,10,2);
+   dateTest(now,"Напомни каждый месяц Пятнадцатого числа в 18:00 Передать показания","Передать показания",2027,1,15,18,0);
+   dateTest(now,"Напомни каждый месяц 15-го числа в 18:00 Передать показания","Передать показания",2027,1,15,18,0);
+   dateTest(now,"Напомни 15 числа каждого месяца в 18:00 Передать показания","Передать показания",2027,1,15,18,0);
+   TaskStore.Task monthly=VoiceParser.parseAt("Ежемесячно пятнадцатого числа в шесть вечера Передать показания",TaskStore.PERSONAL,now).get(0);
+   require(monthly.repeat==RepeatRule.MONTHLY&&monthly.text.equals("Передать показания"),"monthly phrase rule and task");
+   java.util.Calendar feb=java.util.Calendar.getInstance();feb.clear();feb.set(2027,1,15,18,0,0);
+   require(RepeatRule.next(monthly.repeatAnchor,monthly.due,monthly.repeat)==feb.getTimeInMillis(),"monthly anchor exact time");
    stage("manual launch");Activity a=launch();stage("manual editor launched");ui(()->{
     EditText e=findEdit(a.getWindow().getDecorView());require(e!=null,"editor");
     e.setText("Напомни завтра в десять ноль ноль ТО");
     require(containsText(a.getWindow().getDecorView(),"Задача: ТО"),"voice preview parsed title");
     require(containsText(a.getWindow().getDecorView(),"в 10:00"),"voice preview parsed time");
+    e.setText("Напомни каждый месяц Пятнадцатого числа в 18:00 Передать показания");
+    require(containsText(a.getWindow().getDecorView(),"Задача: Передать показания"),"monthly preview exact title");
+    require(containsText(a.getWindow().getDecorView(),"в 18:00"),"monthly preview exact time");
+    require(containsText(a.getWindow().getDecorView(),"Повтор: Каждый месяц"),"monthly preview rule");
     e.setText("Проверить камеры");Button b=findSave(a.getWindow().getDecorView());require(b!=null,"save button");b.performClick();
    });waitForIdleSync();require(p.getString("items","").contains("Проверить камеры"),"manual task persisted");
    stage("manual task stored; voice launch");Activity v=launch();stage("voice editor launched");ui(()->{
@@ -72,6 +83,13 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
    java.util.Calendar tomorrow=java.util.Calendar.getInstance();tomorrow.add(java.util.Calendar.DATE,1);tomorrow.set(java.util.Calendar.HOUR_OF_DAY,10);tomorrow.set(java.util.Calendar.MINUTE,0);tomorrow.set(java.util.Calendar.SECOND,0);tomorrow.set(java.util.Calendar.MILLISECOND,0);
    boolean dueStored=false;for(TaskStore.Task t:TaskStore.load(c))if(t.text.equals("Позвонить Саше")&&t.due==tomorrow.getTimeInMillis())dueStored=true;
    require(dueStored,"recognized date and task persisted");
+   stage("monthly user phrase saved");
+   Activity monthEditor=launch();ui(()->{findEdit(monthEditor.getWindow().getDecorView()).setText("Напомни каждый месяц Пятнадцатого числа в 18:00 Передать показания");findSave(monthEditor.getWindow().getDecorView()).performClick();});waitForIdleSync();
+   boolean storedMonthly=false;for(TaskStore.Task task:TaskStore.load(c))if(task.text.equals("Передать показания")){
+    java.util.Calendar dueCal=java.util.Calendar.getInstance();dueCal.setTimeInMillis(task.due);
+    if(task.repeat==RepeatRule.MONTHLY&&dueCal.get(java.util.Calendar.DAY_OF_MONTH)==15&&dueCal.get(java.util.Calendar.HOUR_OF_DAY)==18&&dueCal.get(java.util.Calendar.MINUTE)==0)storedMonthly=true;
+   }
+   require(storedMonthly,"monthly reminder actually saved at 18:00");
    stage("voice task stored; draft launch");Activity draft=launch();ui(()->{findEdit(draft.getWindow().getDecorView()).setText("Черновик");draft.finish();});waitForIdleSync();
    stage("draft written; restore");Activity restored=launch();ui(()->{require(findEdit(restored.getWindow().getDecorView()).getText().toString().equals("Черновик"),"draft restored");restored.finish();});waitForIdleSync();
    stage("calendar apply");ui(()->{

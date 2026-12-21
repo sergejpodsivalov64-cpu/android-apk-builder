@@ -24,7 +24,7 @@ final class VoiceParser {
  static final Pattern WEEK=Pattern.compile("^(?:(?:в|во|на)\\s+)?(?:(следующ(?:ий|ую|ее|ую|ей|ем))\\s+)?(понедельник|вторник|среду|среда|четверг|пятницу|пятница|субботу|суббота|воскресенье)"+WORD_BOUND,FLAGS);
  static final Pattern NUM_DATE=Pattern.compile("^(\\d{1,2})[./-](\\d{1,2})(?:[./-](\\d{4}|\\d{2}))?"+WORD_BOUND,FLAGS);
  static final Pattern MONTH_DATE=Pattern.compile("^(?:(?:на)\\s+)?("+ORD+"|\\d{1,2}(?:\\s*[-–]?\\s*(?:го|ого|ое|е))?)(?:\\s+числа)?\\s+"+MONTH+"(?:\\s+(\\d{4})(?:\\s+года)?)?"+WORD_BOUND,FLAGS);
- static final Pattern DAY_ORD=Pattern.compile("^(?:(?:на)\\s+)?("+ORD+"|\\d{1,2}\\s*[-–]?\\s*(?:го|ого|ое|е)|\\d{1,2}\\s+числа)"+WORD_BOUND,FLAGS);
+ static final Pattern DAY_ORD=Pattern.compile("^(?:(?:на)\\s+)?("+ORD+"|\\d{1,2}\\s*[-–]?\\s*(?:го|ого|ое|е)|\\d{1,2}(?=\\s+числ[ао]))(?:\\s+числ[ао])?"+WORD_BOUND,FLAGS);
  static final Pattern DAY_NUM=Pattern.compile("^(\\d{1,2})(?=\\s*[,.:—–-]?\\s+(?:в|к)\\s+)",FLAGS);
  static final Pattern RELATIVE=Pattern.compile("^через\\s+(?:("+NUM+"|полтора|полторы)\\s+)?(полчаса|секунд[а-яё]*|сек\\.?|минут[а-яё]*|мин\\.?|час[а-яё]*)"+WORD_BOUND,FLAGS);
  static final Pattern CLOCK=Pattern.compile("^(?:(?:в|к)\\s+)?("+NUM+")(?:\\s*[:.]\\s*("+MIN+")|\\s+час(?:а|ов)?(?:\\s+("+MIN+")\\s*минут[а-яё]*)?|\\s+("+MIN+")(?:\\s*минут[а-яё]*)?)?(?:\\s+(утра|вечера|дня|ночи|утром|вечером))?"+WORD_BOUND,FLAGS);
@@ -96,8 +96,9 @@ final class VoiceParser {
   else{day=ds.resolve(now,hasClock?at:LocalTime.MAX);if(day==null)return null;if(!hasClock&&day.equals(now.toLocalDate())&&!day.atTime(at).isAfter(now.toLocalDateTime())){LocalDateTime later=now.toLocalDateTime().plusHours(1).withMinute(0).withSecond(0).withNano(0);day=later.toLocalDate();at=later.toLocalTime();}}
   long due=day.atTime(at).atZone(now.getZone()).toInstant().toEpochMilli();return new Schedule(due,rest);
  }
- static final Pattern REPEAT=Pattern.compile("^(каждый день|ежедневно|каждое утро|по будням|по рабочим дням|каждый рабочий день|каждую неделю|еженедельно|каждый месяц|ежемесячно|каждый понедельник|каждый вторник|каждую среду|каждый четверг|каждую пятницу|каждую субботу|каждое воскресенье)"+WORD_BOUND,FLAGS);
- static int repeatRule(String word){String w=norm(word);if(w.contains("будням")||w.contains("рабоч"))return RepeatRule.WEEKDAYS;if(w.contains("месяц"))return RepeatRule.MONTHLY;if(w.contains("недел")||w.contains("понедельник")||w.contains("вторник")||w.contains("среду")||w.contains("четверг")||w.contains("пятницу")||w.contains("субботу")||w.contains("воскресенье"))return RepeatRule.WEEKLY;return RepeatRule.DAILY;}
+ static final Pattern REPEAT=Pattern.compile("^(каждый день|ежедневно|каждое утро|по будням|по рабочим дням|каждый рабочий день|каждую неделю|еженедельно|каждый месяц|каждого месяца|ежемесячно|каждый понедельник|каждый вторник|каждую среду|каждый четверг|каждую пятницу|каждую субботу|каждое воскресенье)"+WORD_BOUND,FLAGS);
+ static final Pattern MONTHLY_DATE_FIRST=Pattern.compile("^(?:(?:на)\\s+)?("+ORD+"|\\d{1,2}(?:\\s*[-–]?\\s*(?:го|ого|ое|е))?)(?:\\s+числ[ао])?\\s+(?:каждого месяца|каждый месяц|ежемесячно)"+WORD_BOUND,FLAGS);
+ static int repeatRule(String word){String w=norm(word);if(w.contains("будням")||w.contains("рабоч"))return RepeatRule.WEEKDAYS;if(w.contains("месяц")||w.contains("месяч"))return RepeatRule.MONTHLY;if(w.contains("недел")||w.contains("понедельник")||w.contains("вторник")||w.contains("среду")||w.contains("четверг")||w.contains("пятницу")||w.contains("субботу")||w.contains("воскресенье"))return RepeatRule.WEEKLY;return RepeatRule.DAILY;}
  static ArrayList<TaskStore.Task> parse(String text,String defaultCategory){return parseAt(text,defaultCategory,System.currentTimeMillis());}
  static ArrayList<TaskStore.Task> parseAt(String text,String defaultCategory,long nowMillis){
   ZonedDateTime now=Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault());ArrayList<TaskStore.Task> out=new ArrayList<>();
@@ -107,6 +108,10 @@ final class VoiceParser {
      if(p.equals("срочно"))t.priority=2;else if(p.equals("важно"))t.priority=1;else t.category=p.equals("работа")?TaskStore.WORK:TaskStore.PERSONAL;
      s=strip(s.substring(p.length()));changed=true;break;}}
    String spoken=PREFIX.matcher(s).replaceFirst("").trim();
+   Matcher dateFirst=MONTHLY_DATE_FIRST.matcher(spoken);
+   if(dateFirst.find()){
+    t.repeat=RepeatRule.MONTHLY;spoken=dateFirst.group(1)+" числа "+strip(spoken.substring(dateFirst.end()));s=spoken;
+   }
    Matcher recurrence=REPEAT.matcher(spoken);if(recurrence.find()){
     String repeatWords=recurrence.group(1);t.repeat=repeatRule(repeatWords);String after=strip(spoken.substring(recurrence.end()));
     String dayWord=repeatWords.substring(repeatWords.lastIndexOf(' ')+1);
