@@ -21,9 +21,11 @@ import java.text.SimpleDateFormat;
 
 public class MainActivity extends Activity {
  static final int NOTIFY=43, BACKUP=44, RESTORE=45, CALENDAR_PERMISSION=46, ALARM_TONE=47, PLACE=48;
- static final int BLUE=0xff3867da;
+ static final int BLUE=Nova.PURPLE;
  private LinearLayout root,list,categoryBar,tabBar;
- private TextView summary, shoppingLink;
+ private TextView summary,dateLabel;
+ private final TextView[] tileCounts=new TextView[4];
+ private final LinearLayout[] tiles=new LinearLayout[4];
  private String filter="Все";
  private static final int ACTIVE=0, REPEATING=1, ARCHIVE=2;
  private int section=ACTIVE;
@@ -44,7 +46,7 @@ public class MainActivity extends Activity {
  protected boolean quickMode(){return false;}
  private SharedPreferences prefs(){return TaskStore.prefs(this);}
  private int dp(float x){return (int)(getResources().getDisplayMetrics().density*x+.5f);}
- private void colors(){dark=prefs().getBoolean("dark",false);bg=dark?0xff0f1728:0xfff4f6fb;fg=dark?0xfff5f7fc:0xff15243b;muted=dark?0xffaebcd1:0xff63748d;card=dark?0xff1a273d:Color.WHITE;}
+ private void colors(){dark=prefs().getBoolean("dark",false);bg=dark?Nova.DARK_BG:Nova.BG;fg=dark?Nova.DARK_FG:Nova.FG;muted=dark?Nova.DARK_MUTED:Nova.MUTED;card=dark?Nova.DARK_CARD:Nova.CARD;}
  @Override public void onCreate(Bundle b){
   super.onCreate(b);ReminderReceiver.channel(this);lastNotificationAllowed=ReminderReceiver.allowed(this);lastExactAllowed=Build.VERSION.SDK_INT<31||getSystemService(AlarmManager.class).canScheduleExactAlarms();colors();
   if(quickMode()){openQuick(getIntent());return;}
@@ -86,49 +88,79 @@ public class MainActivity extends Activity {
  private LinearLayout horizontal(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
  private TextView text(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);return t;}
  private TextView label(String s){TextView t=text(s,13,0xff64748b);t.setPadding(0,dp(12),0,dp(4));t.setTypeface(null,Typeface.BOLD);return t;}
- private Button button(String s){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);return b;}
+ private Button button(String s){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);Nova.button(b,0xffeee6fa,Nova.PURPLE,12);return b;}
  private TextView action(String s,int color,int textColor, View.OnClickListener click){
   TextView t=text(s,15,textColor);t.setGravity(Gravity.CENTER);t.setTypeface(null,Typeface.BOLD);t.setPadding(dp(13),dp(13),dp(13),dp(13));
-  t.setBackground(rounded(color,13));t.setClickable(true);t.setFocusable(true);t.setOnClickListener(click);return t;
+  t.setBackground(Nova.ripple(this,color,13));t.setClickable(true);t.setFocusable(true);t.setOnClickListener(click);return t;
  }
  private void gap(LinearLayout l,int n){View v=new View(this);l.addView(v,new LinearLayout.LayoutParams(1,dp(n)));}
+ private int accent(){return dark?Nova.PURPLE_DARK:Nova.PURPLE;}
+ private void chooseCategory(String c){section=ACTIVE;filter=c.equals(filter)? "Все":c;refresh();}
+ private void chooseRepeating(){section=REPEATING;filter="Все";refresh();}
+ private LinearLayout tile(int index,String name,String icon,View.OnClickListener click){
+  int back=(dark?Nova.DARK_TILES:Nova.LIGHT_TILES)[index],ink=(dark?Nova.DARK_INK:Nova.LIGHT_INK)[index];
+  LinearLayout box=vertical();tiles[index]=box;box.setPadding(dp(15),dp(11),dp(15),dp(12));box.setBackground(Nova.ripple(this,back,20));box.setGravity(Gravity.CENTER_VERTICAL);
+  box.setOnClickListener(click);box.setFocusable(true);
+  LinearLayout head=horizontal();Nova.Icon mark=new Nova.Icon(this,icon,ink);head.addView(mark,new LinearLayout.LayoutParams(dp(28),dp(28)));View spacer=new View(this);head.addView(spacer,new LinearLayout.LayoutParams(0,1,1));
+  tileCounts[index]=text("0",29,ink);Nova.medium(tileCounts[index]);tileCounts[index].setGravity(Gravity.END);head.addView(tileCounts[index]);box.addView(head);
+  TextView label=text(name,15,ink);Nova.medium(label);label.setPadding(0,dp(9),0,0);box.addView(label);
+  return box;
+ }
+ private void tileRow(LinearLayout parent,LinearLayout first,LinearLayout second){
+  LinearLayout row=horizontal();LinearLayout.LayoutParams a=new LinearLayout.LayoutParams(0,-2,1);a.rightMargin=dp(10);row.addView(first,a);row.addView(second,new LinearLayout.LayoutParams(0,-2,1));parent.addView(row);gap(parent,10);
+ }
+ private LinearLayout iconAction(String title,String icon,int background,int color,View.OnClickListener click){
+  LinearLayout b=horizontal();b.setGravity(Gravity.CENTER);b.setBackground(Nova.ripple(this,background,28));b.setPadding(dp(9),dp(8),dp(9),dp(8));
+  Nova.Icon mark=new Nova.Icon(this,icon,color);b.addView(mark,new LinearLayout.LayoutParams(dp(26),dp(26)));
+  if(!title.isEmpty()){TextView label=text(title,16,color);Nova.medium(label);label.setPadding(dp(8),0,0,0);b.addView(label);}
+  b.setOnClickListener(click);b.setFocusable(true);return b;
+ }
  private void showMain(){
   colors();
   if(Build.VERSION.SDK_INT>=21){getWindow().setStatusBarColor(bg);getWindow().setNavigationBarColor(bg);getWindow().getDecorView().setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);}
-  root=vertical();root.setBackgroundColor(bg);root.setPadding(dp(18),dp(18),dp(18),dp(12));setContentView(root);
-  LinearLayout header=horizontal();TextView title=text("Мои дела",30,fg);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-  header.addView(action("⚙",card,fg,v->showSettings()),new LinearLayout.LayoutParams(dp(48),dp(48)));root.addView(header);
-  summary=text("",14,muted);summary.setPadding(0,dp(6),0,dp(14));root.addView(summary);
-  LinearLayout actions=horizontal();
-  actions.addView(action("🎙  Надиктовать",BLUE,Color.WHITE,v->showVoice()),new LinearLayout.LayoutParams(0,dp(52),1));
-  LinearLayout.LayoutParams right=new LinearLayout.LayoutParams(0,dp(52),1);right.leftMargin=dp(8);
-  actions.addView(action("+  Новая задача",card,fg,v->editTask(null)),right);root.addView(actions);gap(root,8);
-  shoppingLink=action("🛒  Список покупок",card,fg,v->startActivity(new Intent(this,ShoppingActivity.class)));
-  root.addView(shoppingLink,new LinearLayout.LayoutParams(-1,dp(48)));gap(root,12);
-  tabBar=horizontal();root.addView(tabBar);gap(root,8);
-  categoryBar=horizontal();root.addView(categoryBar);gap(root,10);
-  ScrollView sc=new ScrollView(this);sc.setFillViewport(true);list=vertical();sc.addView(list,new ScrollView.LayoutParams(-1,-2));root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
+  root=vertical();root.setBackgroundColor(bg);setContentView(root);
+  ScrollView sc=new ScrollView(this);sc.setFillViewport(true);sc.setClipToPadding(false);sc.setVerticalScrollBarEnabled(false);
+  LinearLayout content=vertical();content.setPadding(dp(18),dp(16),dp(18),dp(14));sc.addView(content,new ScrollView.LayoutParams(-1,-2));root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
+  LinearLayout header=horizontal();LinearLayout names=vertical();
+  TextView title=text("Мои дела",31,fg);title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));names.addView(title);
+  dateLabel=text("",13,muted);dateLabel.setPadding(0,dp(3),0,0);names.addView(dateLabel);header.addView(names,new LinearLayout.LayoutParams(0,-2,1));
+  LinearLayout settings=iconAction("","settings",card,accent(),v->showSettings());settings.setContentDescription("Настройки");header.addView(settings,new LinearLayout.LayoutParams(dp(49),dp(49)));content.addView(header);gap(content,19);
+  tileRow(content,tile(0,"Работа","work",v->chooseCategory(TaskStore.WORK)),tile(1,"Личное","home",v->chooseCategory(TaskStore.PERSONAL)));
+  tileRow(content,tile(2,"Повторные","repeat",v->chooseRepeating()),tile(3,"Покупки","shop",v->startActivity(new Intent(this,ShoppingActivity.class))));
+  gap(content,8);
+  LinearLayout line=horizontal();summary=text("",22,fg);Nova.medium(summary);line.addView(summary,new LinearLayout.LayoutParams(0,-2,1));content.addView(line);gap(content,10);
+  tabBar=horizontal();tabBar.setBackground(rounded(dark?0xff322843:0xffeee8f8,17));tabBar.setPadding(dp(4),dp(4),dp(4),dp(4));content.addView(tabBar);gap(content,8);
+  categoryBar=horizontal();content.addView(categoryBar);gap(content,12);
+  list=vertical();content.addView(list,new LinearLayout.LayoutParams(-1,-2));
+  LinearLayout bottom=horizontal();bottom.setBackgroundColor(bg);bottom.setPadding(dp(18),dp(8),dp(18),dp(12));
+  LinearLayout dictate=iconAction("Надиктовать","mic",Nova.PURPLE,Color.WHITE,v->showVoice());dictate.setContentDescription("Надиктовать задачу");
+  bottom.addView(dictate,new LinearLayout.LayoutParams(0,dp(58),1));
+  LinearLayout add=iconAction("","add",dark?Nova.DARK_TILES[0]:Nova.LIGHT_TILES[0],dark?Nova.DARK_INK[0]:Nova.LIGHT_INK[0],v->editTask(null));add.setContentDescription("Новая задача");LinearLayout.LayoutParams right=new LinearLayout.LayoutParams(dp(61),dp(58));right.leftMargin=dp(10);bottom.addView(add,right);root.addView(bottom);
   refresh();
  }
  private void drawTabs(){
   tabBar.removeAllViews();String[] tabs={"Активные","Повторные","Архив"};for(int i=0;i<tabs.length;i++){
    final int choice=i;boolean selected=section==choice;
-   TextView t=action(tabs[i],selected?BLUE:card,selected?Color.WHITE:muted,v->{section=choice;refresh();});
+   TextView t=action(tabs[i],selected?Nova.PURPLE:Color.TRANSPARENT,selected?Color.WHITE:muted,v->{section=choice;refresh();});
    t.setTextSize(13);t.setPadding(dp(4),dp(8),dp(4),dp(8));t.setSingleLine(true);
-   LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(43),1);if(i>0)p.leftMargin=dp(7);tabBar.addView(t,p);
+   LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(39),1);if(i>0)p.leftMargin=dp(3);tabBar.addView(t,p);
   }
   categoryBar.removeAllViews();String[] cats={"Все",TaskStore.WORK,TaskStore.PERSONAL};for(String c:cats){
    boolean selected=c.equals(filter);
-   TextView t=action(c,selected?(dark?0xff2a3e61:0xffdce7ff):card,selected?(dark?Color.WHITE:0xff2b55a5):muted,v->{filter=c;refresh();});
-   LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(42),1);if(categoryBar.getChildCount()>0)p.leftMargin=dp(6);categoryBar.addView(t,p);
+   TextView t=action(c,selected?(dark?Nova.DARK_TILES[0]:Nova.LIGHT_TILES[0]):card,selected?(dark?Nova.DARK_INK[0]:Nova.LIGHT_INK[0]):muted,v->{filter=c;refresh();});
+   t.setTextSize(13);t.setPadding(dp(4),dp(6),dp(4),dp(6));
+   LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(36),1);if(categoryBar.getChildCount()>0)p.leftMargin=dp(6);categoryBar.addView(t,p);
   }
  }
  private void refresh(){
-  if(list==null)return;if(shoppingLink!=null)shoppingLink.setText("🛒  Список покупок  •  "+ShoppingStore.remaining(this));drawTabs();list.removeAllViews();ArrayList<TaskStore.Task> all=TaskStore.load(this);int open=0,work=0,personal=0;
+  if(list==null)return;drawTabs();list.removeAllViews();ArrayList<TaskStore.Task> all=TaskStore.load(this);int open=0,work=0,personal=0,repeats=0;
   long now=System.currentTimeMillis();boolean archive=section==ARCHIVE, repeating=section==REPEATING;
-  for(TaskStore.Task t:all)if(repeating?!t.done&&t.repeat!=RepeatRule.NONE:TaskStore.activeOn(t,now)){open++;if(TaskStore.WORK.equals(t.category))work++;else personal++;}
-  summary.setText((repeating?"Повторных: ":"Осталось: ")+open+"  •  Работа: "+work+"  •  Личное: "+personal);
+  for(TaskStore.Task t:all){if(TaskStore.activeOn(t,now)){open++;if(TaskStore.WORK.equals(t.category))work++;else personal++;}if(!t.done&&t.repeat!=RepeatRule.NONE)repeats++;}
+  int[] counts={work,personal,repeats,ShoppingStore.remaining(this)};
+  for(int j=0;j<4;j++)if(tileCounts[j]!=null){tileCounts[j].setText(String.valueOf(counts[j]));tiles[j].setContentDescription(new String[]{"Работа","Личное","Повторные задачи","Список покупок"}[j]+": "+counts[j]);}
+  dateLabel.setText(new SimpleDateFormat("EEEE, d MMMM",new Locale("ru","RU")).format(new Date(now)));
   ArrayList<TaskStore.Task> shown=archive?TaskStore.visible(this,true,filter):repeating?TaskStore.repeatingVisible(this,filter):TaskStore.activeVisible(this,filter,now);
+  summary.setText(archive?"Архив · "+shown.size():repeating?"Повторные дела · "+shown.size():"Активные дела · "+shown.size());
   if(repeating){
    TextView hint=text("Повторные дела появляются в активных в день напоминания. Здесь можно изменить расписание.",13,muted);
    hint.setPadding(dp(3),dp(2),dp(3),dp(12));list.addView(hint);
@@ -137,15 +169,15 @@ public class MainActivity extends Activity {
    TextView empty=text(archive?"Архив пуст":repeating?"Нет повторных задач":"Здесь пока нет дел",17,muted);empty.setGravity(Gravity.CENTER);empty.setPadding(0,dp(32),0,dp(32));list.addView(empty);return;
   }
   for(TaskStore.Task t:shown){
-   LinearLayout row=horizontal();row.setBackground(rounded(card,15));row.setPadding(dp(10),dp(10),dp(12),dp(10));
+   LinearLayout row=horizontal();row.setBackground(rounded(card,19));row.setPadding(dp(8),dp(13),dp(8),dp(13));
    if(!archive&&!repeating){
-    TextView check=text("□",27,BLUE);check.setGravity(Gravity.CENTER);check.setContentDescription("Выполнить: "+t.text);
+    Nova.Icon check=new Nova.Icon(this,"check",accent());check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);check.setContentDescription("Выполнить: "+t.text);
     check.setOnClickListener(v->completeInList(t));row.addView(check,new LinearLayout.LayoutParams(dp(43),dp(48)));
    }else if(repeating){
-    TextView loop=text("↻",24,BLUE);loop.setGravity(Gravity.CENTER);loop.setContentDescription("Повторная задача");row.addView(loop,new LinearLayout.LayoutParams(dp(43),dp(48)));
+    Nova.Icon loop=new Nova.Icon(this,"repeat",accent());loop.setContentDescription("Повторная задача");row.addView(loop,new LinearLayout.LayoutParams(dp(43),dp(48)));
    }
    LinearLayout detail=vertical();detail.setPadding(dp(6),0,dp(6),0);
-   TextView title=text(t.text,Math.max(14,Math.min(24,prefs().getInt("size",18))),fg);title.setTypeface(null,Typeface.BOLD);
+   TextView title=text(t.text,Math.max(14,Math.min(24,prefs().getInt("size",18))),fg);Nova.medium(title);
    if(archive)title.setPaintFlags(title.getPaintFlags()|android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
    detail.addView(title);
    String meta=t.category+(t.priority==2?"  •  Срочно":t.priority==1?"  •  Важно":"");
@@ -154,9 +186,10 @@ public class MainActivity extends Activity {
    if(!t.subtasks.isEmpty())meta+="  •  "+t.subDone()+"/"+t.subtasks.size()+" пунктов";
    if(t.place!=null)meta+="  •  📍 "+t.place.display()+(t.notified?" (сигнал завершён)":PlaceReminder.ready(this)&&PlaceReminder.enabled(this)?"":" ("+PlaceReminder.status(this)+")");
    if(archive&&t.doneAt>0)meta+="  •  Выполнено "+format(t.doneAt);
-   TextView extra=text(meta,12,t.priority==2?(dark?0xfffbbf83:0xffb45309):muted);extra.setPadding(0,dp(5),0,0);detail.addView(extra);row.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
+   int ink=TaskStore.WORK.equals(t.category)?(dark?Nova.DARK_INK[0]:Nova.LIGHT_INK[0]):(dark?Nova.DARK_INK[1]:Nova.LIGHT_INK[1]);
+   TextView extra=text(meta,12,t.priority==2?(dark?0xfffbbf83:0xffb45309):ink);extra.setPadding(0,dp(5),0,0);detail.addView(extra);row.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
    detail.setOnClickListener(v->editTask(t));
-   TextView more=text(archive?"↶":"›",24,muted);more.setGravity(Gravity.CENTER);more.setContentDescription(archive?"Восстановить":"Редактировать");
+   Nova.Icon more=new Nova.Icon(this,archive?"back":"next",muted);more.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);more.setContentDescription(archive?"Восстановить":"Редактировать");
    more.setOnClickListener(v->{if(archive){TaskStore.complete(this,t.id,false);refresh();toast("Задача восстановлена");}else editTask(t);});row.addView(more,new LinearLayout.LayoutParams(dp(36),dp(45)));
    LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(9);list.addView(row,p);
   }

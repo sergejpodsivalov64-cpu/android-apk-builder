@@ -45,6 +45,20 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
   require(task.text.equals(title),"parsed text "+task.text+" / "+command);
   require(task.due==cal.getTimeInMillis(),"parsed date "+new java.util.Date(task.due)+" / "+command);
  }
+ // Capture the actual composed native dashboard (synthetic test data only) for visual QA.
+ private void captureNova(Activity home){
+  ui(()->{
+   View root=home.getWindow().getDecorView();int w=root.getWidth(),h=root.getHeight();require(w>0&&h>0,"Nova native layout measured");
+   android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(w,h,android.graphics.Bitmap.Config.ARGB_8888);
+   root.draw(new android.graphics.Canvas(image));
+   int width=Math.min(w,480),height=Math.max(1,Math.round(h*(width/(float)w)));
+   android.graphics.Bitmap scaled=android.graphics.Bitmap.createScaledBitmap(image,width,height,true);
+   java.io.ByteArrayOutputStream data=new java.io.ByteArrayOutputStream();scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG,82,data);
+   String b64=android.util.Base64.encodeToString(data.toByteArray(),android.util.Base64.NO_WRAP);
+   for(int i=0;i<b64.length();i+=2300)android.util.Log.i("MoiDelaSmoke","NOVA_IMAGE:"+i+":"+b64.substring(i,Math.min(i+2300,b64.length())));
+   if(scaled!=image)scaled.recycle();image.recycle();
+  });
+ }
  private void stage(String name){android.util.Log.i("MoiDelaSmoke",name);}
  private void ui(Runnable r){java.util.concurrent.atomic.AtomicReference<Throwable> error=new java.util.concurrent.atomic.AtomicReference<>();runOnMainSync(()->{try{r.run();}catch(Throwable e){error.set(e);}});if(error.get()!=null)throw new AssertionError("UI action",error.get());}
  private Activity launch(){
@@ -85,7 +99,7 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
     require(containsText(a.getWindow().getDecorView(),"Задача: Передать показания"),"monthly preview exact title");
     require(containsText(a.getWindow().getDecorView(),"в 18:00"),"monthly preview exact time");
     require(containsText(a.getWindow().getDecorView(),"Повтор: Каждый месяц"),"monthly preview rule");
-    require(containsText(a.getWindow().getDecorView(),"v7.3"),"visible app version");
+    require(containsText(a.getWindow().getDecorView(),"v8.0"),"visible app version");
     e.setText("Напомни каждый месяц пятнадцатого числа в 25:00 передать показания");
     require(!findSave(a.getWindow().getDecorView()).isEnabled(),"invalid explicit time blocks save");
     e.setText("Напомни каждый месяц\nПятнадцатого числа в 18:00\nпередачу показаний");
@@ -179,14 +193,19 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
     new WidgetActionReceiver().onReceive(c,new Intent("ru.moidela.DONE").putExtra("id",later.id).putExtra("due",later.due));
    });
    require(TaskStore.get(c,later.id).due==later.due&&!TaskStore.get(c,later.id).done,"stale widget preserves future reminder");
-   Activity home=startActivitySync(new Intent(c,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));waitForIdleSync();
+   Activity home=startActivitySync(new Intent(c,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));waitForIdleSync();captureNova(home);
    ui(()->{
     View root=home.getWindow().getDecorView();
     require(exactText(root,later.text)==null,"future repeat not in active list");
     require(exactText(root,todayRepeat.text)!=null,"today repeat in active list");
     require(described(root,"Выполнить: "+todayRepeat.text)!=null,"today repeat checkbox");
-    View repeatTab=exactText(root,"Повторные");require(repeatTab!=null,"repeating tab");
-    repeatTab.performClick();
+    View workTile=described(root,"Работа: "+TaskStore.activeVisible(c,TaskStore.WORK,System.currentTimeMillis()).size());
+    require(workTile!=null&&workTile.isClickable(),"Nova work tile");
+    require(described(root,"Список покупок: "+ShoppingStore.remaining(c))!=null,"Nova purchase tile");
+    require(described(root,"Надиктовать задачу")!=null&&described(root,"Новая задача")!=null,"Nova fixed actions");
+    View repeatTab=exactText(root,"Повторные");require(repeatTab!=null,"repeating tile");
+    View clickable=repeatTab;while(!clickable.isClickable()&&clickable.getParent() instanceof View)clickable=(View)clickable.getParent();
+    require(clickable.performClick(),"Nova repeat tile action");
     require(exactText(root,later.text)!=null,"future repeat shown in repeating tab");
     require(exactText(root,ordinary.text)==null,"ordinary task not in repeating tab");
     require(described(root,"Выполнить: "+later.text)==null,"no checkbox on future repeat");
@@ -212,7 +231,7 @@ public class VoiceSmokeInstrumentation extends Instrumentation {
    require(placeActive[0],"synthetic location entry starts reminder");
    ui(()->ReminderReceiver.decide(c,near.id,ReminderReceiver.STOP));require(TaskStore.get(c,near.id).notified,"location acknowledgement stored");
    ui(()->placeScreen.finish());waitForIdleSync();
-   stage("all 7.3 smoke checks passed");
+   stage("all 8.0 smoke checks passed");
    results.putString("stream","\nVOICE_WIDGET_SMOKE_PASS\n");finish(Activity.RESULT_OK,results);
   }catch(Throwable e){android.util.Log.e("MoiDelaSmoke","FAILED",e);results.putString("stream","\nVOICE_WIDGET_SMOKE_FAIL: "+android.util.Log.getStackTraceString(e)+"\n");finish(Activity.RESULT_CANCELED,results);}
  }

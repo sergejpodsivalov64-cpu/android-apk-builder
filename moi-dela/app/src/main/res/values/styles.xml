@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
- <style name="VoiceInputTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+ <style name="NovaTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+  <item name="android:colorAccent">#6743B0</item>
+  <item name="android:fontFamily">sans</item>
+  <item name="android:windowActionModeOverlay">true</item>
+  <item name="android:windowLightStatusBar">true</item>
+ </style>
+ <style name="VoiceInputTheme" parent="NovaTheme">
   <item name="android:windowIsTranslucent">false</item>
   <item name="android:windowIsFloating">true</item>
   <item name="android:windowBackground">@android:color/transparent</item>
@@ -10,9 +16,9 @@
   <item name="android:windowSoftInputMode">stateAlwaysVisible|adjustResize</item>
   <item name="android:windowMinWidthMajor">85%</item>
   <item name="android:windowMinWidthMinor">92%</item>
-  <item name="android:colorAccent">#3867DA</item>
+  <item name="android:colorAccent">#6743B0</item>
  </style>
- <style name="QuickVoiceTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+ <style name="QuickVoiceTheme" parent="NovaTheme">
   <item name="android:windowIsTranslucent">true</item>
   <item name="android:windowBackground">@android:color/transparent</item>
   <item name="android:windowNoTitle">true</item>
